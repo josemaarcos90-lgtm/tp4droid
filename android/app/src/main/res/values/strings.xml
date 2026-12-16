@@ -189,7 +189,7 @@
     <string name="net_err_no_answer">No answer from the other device. Check that both are on the same Wi-Fi.</string>
     <string name="net_err_lost">The connection to the other device was lost.</string>
     <string name="net_err_drift">The two games went out of step, so the race had to stop.</string>
-    <string name="net_err_game">The other device is playing a different game.</string>
+    <string name="net_err_game">The other device is playing a different game, or has another version of TP4Droid. Update both and try again.</string>
     <string name="ok">OK</string>
     <string name="cheevos">RetroAchievements</string>
     <string name="cheevos_desc">Earn the original game\'s achievements on your RetroAchievements account (casual mode).</string>

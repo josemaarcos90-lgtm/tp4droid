@@ -455,7 +455,7 @@ static const char* const kUiStrings[S_COUNT][2] = {
   {"No answer from the other device. Check that both are on the same Wi-Fi.", "O outro aparelho não respondeu. Confira se os dois estão na mesma rede Wi-Fi."},
   {"The connection to the other device was lost.", "A conexão com o outro aparelho caiu."},
   {"The two games went out of step, so the race had to stop.", "Os dois jogos saíram de sincronia, e a corrida teve que parar."},
-  {"The other device is playing a different game.", "O outro aparelho está jogando outro jogo."},
+  {"The other device is playing a different game, or has another version of TP4Droid. Update both and try again.", "O outro aparelho está jogando outro jogo ou tem outra versão do TP4Droid. Atualize os dois e tente de novo."},
   {"OK", "OK"},
   {"RetroAchievements", "RetroAchievements"},
   {"Earn the original game's achievements on your RetroAchievements account (casual mode).", "Ganhe as conquistas do jogo original na sua conta do RetroAchievements (modo casual)."},

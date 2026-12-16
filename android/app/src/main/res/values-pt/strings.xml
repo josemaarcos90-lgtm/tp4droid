@@ -173,7 +173,7 @@
     <string name="net_err_no_answer">O outro aparelho não respondeu. Confira se os dois estão na mesma rede Wi-Fi.</string>
     <string name="net_err_lost">A conexão com o outro aparelho caiu.</string>
     <string name="net_err_drift">Os dois jogos saíram de sincronia, e a corrida teve que parar.</string>
-    <string name="net_err_game">O outro aparelho está jogando outro jogo.</string>
+    <string name="net_err_game">O outro aparelho está jogando outro jogo ou tem outra versão do TP4Droid. Atualize os dois e tente de novo.</string>
     <string name="ok">OK</string>
     <string name="cheevos">RetroAchievements</string>
     <string name="cheevos_desc">Ganhe as conquistas do jogo original na sua conta do RetroAchievements (modo casual).</string>

@@ -1,4 +1,5 @@
 #include "netplay.h"
+#include "rom.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -247,6 +248,11 @@ static void checkHash(uint32_t frame) {
   }
 }
 
+// What a guest's join says the race runs like: both copies must work it out the same way.
+// Top Gear 2's smooth motion changed in 1.0.2 (the nitro, the bends, the bumps), so a
+// copy from before would drift apart: the two refuse each other. The other games are the same.
+static int raceVersion(int game) { return game == TG_GAME_TOPGEAR2 ? 2 : 1; }
+
 static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from) {
   char text[kPacketMax + 1];
   if(n >= 17 && memcmp(p, "TPI2", 4) == 0) {
@@ -283,7 +289,7 @@ static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from)
     return;
   }
   if(net.host && sscanf(text, "TP4D-JOIN %d %d", &version, &game) == 2) {
-    if(version != 1 || game != net.game) {
+    if(game != net.game || version != raceVersion(game)) {
       const char* no = "TP4D-NO";
       sendTo(from, no, strlen(no));
       return;
@@ -310,7 +316,7 @@ static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from)
     return;
   }
   if(!net.host && strcmp(text, "TP4D-NO") == 0) {
-    fail(NET_ERR_GAME, "The other device is playing a different game.");
+    fail(NET_ERR_GAME, "The other device is playing a different game, or has another version of TP4Droid. Update both and try again.");
   }
 }
 
@@ -336,7 +342,7 @@ NetState net_poll(void) {
     } else {
       if(t - net.lastHello > 0.2) {
         char b[64];
-        int len = snprintf(b, sizeof(b), "TP4D-JOIN 1 %d", net.game);
+        int len = snprintf(b, sizeof(b), "TP4D-JOIN %d %d", raceVersion(net.game), net.game);
         sendTo(&net.peer, b, (size_t) len);
         net.lastHello = t;
       }
