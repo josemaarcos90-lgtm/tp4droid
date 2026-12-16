@@ -61,7 +61,7 @@ public class LauncherActivity extends Activity {
     private LinearLayout hints;
     private Page page = Page.HOME;
     private float uiScale = 1f;
-    private View defaultFocus, backArrow;
+    private View defaultFocus, backArrow, pageHead;
     private boolean importing;
     // The 2-player page: the races found on the network, and the list that shows them.
     private NetLobby lobby;
@@ -131,6 +131,9 @@ public class LauncherActivity extends Activity {
 
         pageHolder = new FrameLayout(this);
         pageHolder.setPadding(dp(8), dp(6), dp(8), dp(6));
+        // A focused tile grows a little past its place: its outline isn't cut at the page's edges.
+        pageHolder.setClipChildren(false);
+        pageHolder.setClipToPadding(false);
         column.setClipChildren(false);
         column.setClipToPadding(false);
         column.addView(pageHolder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
@@ -393,11 +396,16 @@ public class LauncherActivity extends Activity {
             public boolean onPreDraw() {
                 if (right.getWidth() <= 0) return true;
                 right.getViewTreeObserver().removeOnPreDrawListener(this);
+                fitHeight(page, grid, main);
                 fitTiles();
                 return false;
             }
         });
         page.addView(grid);
+        // Again when the page's height changes (Android's bars coming and going).
+        page.addOnLayoutChangeListener((v, l, t, rr, b, ol, ot, or, ob) -> {
+            if (b - t != ob - ot && ob != ot) page.post(() -> fitHeight(page, grid, main));
+        });
         defaultFocus = main;
         return page;
     }
@@ -1236,6 +1244,17 @@ public class LauncherActivity extends Activity {
         return width <= avail || width <= 0 ? size : (float) Math.floor(size * avail / width * 2) / 2;
     }
 
+    // A low screen (a phone's) hasn't room for the home cards' full height: they take what is
+    // left under the games' row.
+    private void fitHeight(LinearLayout page, View grid, View main) {
+        int room = page.getHeight() - (grid.getTop() - page.getChildAt(0).getTop());
+        if (page.getHeight() <= 0 || room <= dp(60)) return;
+        int big = Math.min(dp(210), room);
+        if (main.getLayoutParams().height == big) return;
+        setHeight(main, big);
+        for (LinearLayout c : tiles) setHeight(c, (big - dp(14)) / 2);
+    }
+
     private void fitTiles() {
         boolean stacked = false;
         for (LinearLayout c : tiles) {
@@ -1329,8 +1348,10 @@ public class LauncherActivity extends Activity {
     private LinearLayout pageColumn(int title) {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp(14), dp(6), dp(10));
+        list.setPadding(0, dp(4), dp(6), dp(10));
         LinearLayout head = row();
+        // (The room under it is the row's: a margin on the arrow pushed it up out of the row.)
+        head.setPadding(0, dp(4), dp(6), dp(8));
         // A back arrow for touch; it goes when a controller is connected.
         TextView back = text("◀", 17, ACCENT, true);
         back.setGravity(Gravity.CENTER);
@@ -1342,16 +1363,15 @@ public class LauncherActivity extends Activity {
         back.setBackground(ring);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(44), dp(44));
         blp.rightMargin = dp(10);
-        blp.bottomMargin = dp(10);
         back.setLayoutParams(blp);
         back.setOnClickListener(v -> goBack());
         back.setVisibility(controllerConnected() ? View.GONE : View.VISIBLE);
         backArrow = back;
         TextView t = text(getString(title), 28, INK, true);
-        t.setPadding(dp(24), 0, 0, dp(8));
+        t.setPadding(dp(24), 0, 0, 0);
         head.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         head.addView(back);
-        list.addView(head);
+        pageHead = head;
         return list;
     }
 
@@ -1377,11 +1397,19 @@ public class LauncherActivity extends Activity {
                 public void onInputDeviceChanged(int id) { update(); }
             };
 
-    private ScrollView scroll(View content) {
+    // A page: its title and back arrow stay put, the list scrolls under them. The edges fade,
+    // and a focused row stops short of them, so its outline shows whole.
+    private View scroll(View content) {
         ScrollView s = new ScrollView(this);
         s.setVerticalScrollBarEnabled(false);
+        s.setVerticalFadingEdgeEnabled(true);
+        s.setFadingEdgeLength(dp(12));
         s.addView(content);
-        return s;
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.addView(pageHead);
+        column.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return column;
     }
 
     private LinearLayout.LayoutParams listItem() {
@@ -1414,6 +1442,12 @@ public class LauncherActivity extends Activity {
         lp.topMargin = top;
         lp.rightMargin = right;
         return lp;
+    }
+
+    private static void setHeight(View v, int height) {
+        ViewGroup.LayoutParams lp = v.getLayoutParams();
+        lp.height = height;
+        v.setLayoutParams(lp);
     }
 
     private static FrameLayout.LayoutParams match() {

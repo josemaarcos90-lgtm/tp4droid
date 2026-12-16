@@ -101,6 +101,18 @@ static const uint8_t* lineState(PpuFullView* f, int row) {
   return f->lines + (size_t) row * stateSize();
 }
 
+// Another line's sprites, onto a line that keeps its own layers and colours.
+static void copySprites(Ppu* to, const Ppu* from) {
+  memcpy(to->oam, from->oam, sizeof(to->oam));
+  memcpy(to->highOam, from->highOam, sizeof(to->highOam));
+  memcpy(to->objGround, from->objGround, sizeof(to->objGround));
+  memcpy(to->objFlag, from->objFlag, sizeof(to->objFlag));
+  memcpy(to->objIdent, from->objIdent, sizeof(to->objIdent));
+  to->objSize = from->objSize;
+  to->objTileAdr1 = from->objTileAdr1;
+  to->objTileAdr2 = from->objTileAdr2;
+}
+
 static const Ppu* asPpu(const uint8_t* state) { return (const Ppu*) (state - stateStart()); }
 
 void ppu_fullCapture(Ppu* ppu, int line) {
@@ -461,14 +473,7 @@ static void composeLine(Ppu* ppu, PpuFullView* f, int y) {
     // last was, with this frame's sprites.
     const Ppu* cur = asPpu(lineState(f, use));
     loadState(ppu, f->skyState[view]);
-    memcpy(ppu->oam, cur->oam, sizeof(ppu->oam));
-    memcpy(ppu->highOam, cur->highOam, sizeof(ppu->highOam));
-    memcpy(ppu->objGround, cur->objGround, sizeof(ppu->objGround));
-    memcpy(ppu->objFlag, cur->objFlag, sizeof(ppu->objFlag));
-    memcpy(ppu->objIdent, cur->objIdent, sizeof(ppu->objIdent));
-    ppu->objSize = cur->objSize;
-    ppu->objTileAdr1 = cur->objTileAdr1;
-    ppu->objTileAdr2 = cur->objTileAdr2;
+    copySprites(ppu, cur);
     bg3->vScroll = (uint16_t) ((f->skyBg3Row[view] - (y + 1)) & 0x3ff);
     ppu->layer[1].mainScreenEnabled = false;
     ppu->layer[1].subScreenEnabled = false;
@@ -722,6 +727,19 @@ static void blendView(PpuFullView* f, int first, int last, float t) {
   }
 }
 
+// How far a layer's sideways scroll moved, the short way round its picture.
+static int scrollAcross(const BgLayer* p, const BgLayer* c) {
+  int w = c->tilemapWider ? 512 : 256;
+  int d = (c->hScroll - p->hScroll) & (w - 1);
+  return d >= w / 2 ? d - w : d;
+}
+
+// Whether a row of a layer shows something else than in the last frame, not the same moved.
+static bool layerJumps(const BgLayer* p, const BgLayer* c) {
+  int dv = wrap10(c->vScroll - p->vScroll), dh = scrollAcross(p, c);
+  return dv < -16 || dv > 16 || dh < -48 || dh > 48;
+}
+
 // Top Gear 2 (no road depths recorded): every background row's scroll goes between the
 // two frames. A road row's art row (vScroll + row) moves smoothly down the screen as the
 // camera drives on, so at a fixed screen row it moves a short way between frames; where it
@@ -732,18 +750,24 @@ static void blendLerp(PpuFullView* f, int first, int last, float t, int hudLayer
     const Ppu* c = rowOf(f->cur, y);
     const Ppu* p = rowOf(f->prev, y);
     if(c->mode != p->mode) continue;
+    if(t < 0.5f) {
+      // A row that jumps is the last frame's as a whole, its colours too: the dark row the
+      // game joins the scenery to the road with showed as a blue line in this frame's.
+      bool jumps = false;
+      for(int l = 0; l < 4; l++) jumps = jumps || (l != hudLayer && layerJumps(&p->bgLayer[l], &c->bgLayer[l]));
+      if(jumps) {
+        memcpy(f->blend + (size_t) y * stateSize(), f->prev + (size_t) y * stateSize(), stateSize());
+        copySprites(b, c);
+        if(hudLayer >= 0 && hudLayer < 4) b->bgLayer[hudLayer] = c->bgLayer[hudLayer];
+        continue;
+      }
+    }
     for(int l = 0; l < 4; l++) {
       if(l == hudLayer) continue;  // the HUD's layer stays put
       const BgLayer* pl = &p->bgLayer[l];
       const BgLayer* cl = &c->bgLayer[l];
-      int dv = wrap10(cl->vScroll - pl->vScroll);
-      int w = cl->tilemapWider ? 512 : 256;
-      int dh = (cl->hScroll - pl->hScroll) & (w - 1);
-      if(dh >= w / 2) dh -= w;
-      if(dv < -16 || dv > 16 || dh < -48 || dh > 48) {
-        if(t < 0.5f) b->bgLayer[l] = *pl;
-        continue;
-      }
+      if(layerJumps(pl, cl)) continue;
+      int dv = wrap10(cl->vScroll - pl->vScroll), dh = scrollAcross(pl, cl);
       b->bgLayer[l].vScroll = (uint16_t) ((pl->vScroll + (int) floorf(dv * t + 0.5f)) & 0x3ff);
       b->bgLayer[l].hScroll = (uint16_t) ((pl->hScroll + (int) floorf(dh * t + 0.5f)) & 0x3ff);
     }
