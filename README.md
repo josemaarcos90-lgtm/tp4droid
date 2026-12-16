@@ -6,7 +6,7 @@ Four 16-bit racing games on Android, running natively: **Top Gear**, **Top Gear 
 **Top Gear 3000** for the Super NES, and **Top Gear 2** for the Genesis. The original Top
 Gear, always split in two, [now fills the whole screen](#top-gear-on-a-single-screen). And all
 four get true widescreen, races for two over Wi-Fi, touch controls and menus in English and
-Portuguese, at up to 120 fps.
+Portuguese. Three of them run at up to 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -216,6 +216,8 @@ retroachievements.org and isn't kept.
 ## Known limits
 
 - Races for two on the Genesis game don't have the extra frames of high frame rate.
+- Top Gear 3000's races move 30 times a second, up from about 20 in the original. Its code
+  can't go faster, and the extra frames for 120 fps don't look right in it yet.
 - Only the USA versions of the games are supported.
 - Tested on a Retroid Pocket 6 and a Retroid Pocket Nova. If something is wrong on your
   device, please [open an issue](../../issues) with its model and Android version.

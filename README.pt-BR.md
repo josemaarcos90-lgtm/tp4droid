@@ -6,7 +6,7 @@ Quatro jogos de corrida de 16 bits no Android, rodando nativamente: **Top Gear**
 **Top Gear 2** e **Top Gear 3000** de Super Nintendo, e **Top Gear 2** de Mega Drive. O Top
 Gear original, sempre dividido em dois, [agora ocupa a tela inteira](#top-gear-em-tela-única). E
 os quatro ganham tela larga de verdade, corridas para dois pelo Wi-Fi, controles de toque e menus
-em português e inglês, a até 120 fps.
+em português e inglês. Três deles rodam a até 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -216,6 +216,8 @@ retroachievements.org e não é guardada.
 ## Limites conhecidos
 
 - As corridas para dois do jogo de Mega Drive não têm os quadros extras da alta taxa de quadros.
+- As corridas do Top Gear 3000 se movem 30 vezes por segundo, contra cerca de 20 no original. O
+  código dele não vai além disso, e os quadros extras para 120 fps ainda não ficam bons nele.
 - Só as versões americanas dos jogos são aceitas.
 - Testado num Retroid Pocket 6 e num Retroid Pocket Nova. Se algo estiver errado no seu
   aparelho, [abra uma issue](../../issues) com o modelo e a versão do Android.
