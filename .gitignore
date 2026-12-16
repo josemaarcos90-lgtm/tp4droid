@@ -1,0 +1,31 @@
+# Never commit game data.
+*.sfc
+*.smc
+*.SFC
+*.SMC
+*.zip
+# DSP chip firmware (Top Gear 3000), which players supply like the ROM
+dsp*.bin
+
+build*/
+out/
+.vs/
+*.user
+__pycache__/
+
+# Release signing (never commit)
+android/keystore.properties
+*.keystore
+*.jks
+
+.DS_Store
+dist/
+# Mega Drive ROMs, and sound or machine states taken from the games
+*.md.zip
+*.bin
+*.gen
+*.smd
+*.state
+*.m4a
+*.wav
+*.apk

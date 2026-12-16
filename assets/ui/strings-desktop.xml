@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The menus' texts on Mac, Windows, Linux (Steam Deck) and iPhone: the Android app's own
+     (android/app/src/main/res/values*/strings.xml), with these added or in their place.
+     tools/gen_ui_strings.py turns them all into src/ui_strings.h. -->
+<resources>
+    <string name="made_by"><en>Port by <b>cricastrocoli</b></en><pt>Port por <b>cricastrocoli</b></pt></string>
+    <string name="credits_port"><en>Port by cricastrocoli, made with the help of generative AI (Claude Code, by Anthropic).\nBased on Top Gear PC, the PC port by Chris Bradshaw (thebradshaw), used with his permission.</en><pt>Port por cricastrocoli, feito com auxílio de IA generativa (Claude Code, da Anthropic).\nBaseado no Top Gear PC, o port para PC de Chris Bradshaw (thebradshaw), usado com a permissão dele.</pt></string>
+    <string name="credits_built_on"><en>Top Gear PC, by Chris Bradshaw\nLakeSnes, by angelo-wf (MIT)\nrcheevos (MIT) · SDL3 (zlib) · zlib\nNoto Sans fonts (OFL) · stb (public domain)</en><pt>Top Gear PC, de Chris Bradshaw\nLakeSnes, de angelo-wf (MIT)\nrcheevos (MIT) · SDL3 (zlib) · zlib\nFontes Noto Sans (OFL) · stb (domínio público)</pt></string>
+    <string name="home_missing_sub"><en>Import your own ROM of the game (a .sfc, .smc or a .zip with one). The app checks it is the right one.</en><pt>Importe a sua própria ROM do jogo (um .sfc, .smc ou um .zip com ela). O app confere se é a certa.</pt></string>
+    <string name="home_missing_sub_drop"><en>Import your own ROM of the game (a .sfc, .smc or a .zip with one), or drop it on this window. The app checks it is the right one.</en><pt>Importe a sua própria ROM do jogo (um .sfc, .smc ou um .zip com ela), ou solte-a nesta janela. O app confere se é a certa.</pt></string>
+    <string name="import_sub"><en>Choose the file</en><pt>Escolha o arquivo</pt></string>
+    <string name="controls_sub"><en>Buttons, stick, rumble</en><pt>Botões, analógico, vibração</pt></string>
+    <string name="menu_quit"><en>Quit the game</en><pt>Sair do jogo</pt></string>
+    <string name="menu_more"><en>Keys and controller buttons: in this menu's Controls section.</en><pt>Teclas e botões do controle: na seção Controles deste menu.</pt></string>
+    <string name="controls_combo"><en>In the game: Tab, Esc or the controller's guide button opens the options menu (Select + Start too).</en><pt>No jogo: Tab, Esc ou o botão central do controle abrem o menu de opções (Select + Start também).</pt></string>
+    <string name="controls_combo_ios"><en>In the game: the MENU button, or the controller's menu button, opens the options menu.</en><pt>No jogo: o botão MENU, ou o botão de menu do controle, abre o menu de opções.</pt></string>
+    <string name="controls_keys_desc"><en>Keys and controller buttons can be changed in the game's options menu, in Controls.</en><pt>Teclas e botões do controle podem ser trocados no menu de opções do jogo, em Controles.</pt></string>
+
+    <string name="setting_fullscreen"><en>Fullscreen</en><pt>Tela cheia</pt></string>
+    <string name="setting_fullscreen_desc"><en>The game fills the screen. F11 switches it while you play.</en><pt>O jogo ocupa a tela toda. F11 alterna durante o jogo.</pt></string>
+    <string name="section_steam"><en>Steam</en><pt>Steam</pt></string>
+    <string name="steam_add"><en>Add to Steam</en><pt>Adicionar à Steam</pt></string>
+    <string name="steam_added"><en>In Steam: play from Game Mode</en><pt>Na Steam: jogue pelo Modo de Jogo</pt></string>
+    <string name="steam_add_desc"><en>Puts TP4Droid in your Steam library, with its name and artwork, so you can start it from Game Mode. Steam closes for a moment and opens again.</en><pt>Coloca o TP4Droid na sua biblioteca da Steam, com nome e capas, para você abrir pelo Modo de Jogo. A Steam fecha por um instante e abre de novo.</pt></string>
+    <string name="steam_closing"><en>Closing Steam for a moment…</en><pt>Fechando a Steam por um instante…</pt></string>
+    <string name="steam_not_closed"><en>Steam didn't close. Close it and try again.</en><pt>A Steam não fechou. Feche-a e tente de novo.</pt></string>
+    <string name="steam_done"><en>Added to Steam. In Game Mode it's in your library, under Non-Steam.</en><pt>Adicionado à Steam. No Modo de Jogo, está na biblioteca, em Não Steam.</pt></string>
+    <string name="steam_no_steam"><en>Steam isn't installed.</en><pt>A Steam não está instalada.</pt></string>
+    <string name="steam_no_account"><en>Steam has no account here yet.</en><pt>A Steam ainda não tem conta aqui.</pt></string>
+    <string name="steam_bad_format"><en>Steam's shortcuts.vdf isn't in the expected format.</en><pt>O shortcuts.vdf da Steam não está no formato esperado.</pt></string>
+    <string name="steam_unreadable"><en>Steam's shortcuts.vdf couldn't be read.</en><pt>Não deu para ler o shortcuts.vdf da Steam.</pt></string>
+    <string name="steam_unwritable"><en>Couldn't write Steam's shortcuts.vdf.</en><pt>Não deu para gravar o shortcuts.vdf da Steam.</pt></string>
+
+    <string name="import_not_rom"><en>That isn't an unmodified Top Gear, Top Gear 2 or Top Gear 3000 (USA) file.</en><pt>Esse não é um arquivo sem alterações do Top Gear, Top Gear 2 ou Top Gear 3000 (EUA).</pt></string>
+    <string name="import_unreadable"><en>That file couldn't be read.</en><pt>Não deu para ler esse arquivo.</pt></string>
+    <string name="import_choosing"><en>Choosing…</en><pt>Escolhendo…</pt></string>
+    <string name="launch_failed"><en>Couldn't start the game (%s).</en><pt>Não deu para iniciar o jogo (%s).</pt></string>
+    <string name="link_failed"><en>Couldn't open %s.</en><pt>Não deu para abrir %s.</pt></string>
+
+    <string name="hint_keys_move"><en>Arrows</en><pt>Setas</pt></string>
+    <string name="hint_keys_select"><en>Enter</en><pt>Enter</pt></string>
+    <string name="hint_keys_back"><en>Esc</en><pt>Esc</pt></string>
+    <string name="hint_keys_game"><en>PgUp PgDn</en><pt>PgUp PgDn</pt></string>
+    <string name="hint_quit"><en>Quit</en><pt>Sair</pt></string>
+    <string name="hint_tab"><en>Tab</en><pt>Aba</pt></string>
+
+    <string name="menu_section_controls"><en>Controls</en><pt>Controles</pt></string>
+    <string name="menu_keys1"><en>Player 1 keys</en><pt>Teclas do jogador 1</pt></string>
+    <string name="menu_keys2"><en>Player 2 keys</en><pt>Teclas do jogador 2</pt></string>
+    <string name="menu_pad_buttons"><en>Controller buttons</en><pt>Botões do controle</pt></string>
+    <string name="menu_keys_desc"><en>Choose a SNES button, then press the key you want for it.</en><pt>Escolha um botão do SNES e aperte a tecla que quer para ele.</pt></string>
+    <string name="menu_pad_desc"><en>Choose a SNES button, then press the controller button you want for it (both controllers).</en><pt>Escolha um botão do SNES e aperte o botão do controle que quer para ele (os dois controles).</pt></string>
+    <string name="menu_swap"><en>Swap controllers</en><pt>Trocar os controles</pt></string>
+    <string name="menu_swap_desc"><en>Player 1 plays with: %s.</en><pt>O jogador 1 joga com: %s.</pt></string>
+    <string name="menu_no_pad"><en>no controller</en><pt>nenhum controle</pt></string>
+    <string name="menu_press_key"><en>Press a key…</en><pt>Aperte uma tecla…</pt></string>
+    <string name="menu_back_row"><en>Back</en><pt>Voltar</pt></string>
+    <string name="menu_high_fps_off"><en>This game runs at up to 60 fps.</en><pt>Este jogo roda a até 60 fps.</pt></string>
+
+    <string name="cheevos_login_button"><en>Log in</en><pt>Entrar</pt></string>
+    <string name="cheevos_logging_in"><en>Logging in…</en><pt>Entrando…</pt></string>
+    <string name="cheevos_login_failed"><en>Login failed: %s</en><pt>Falha no login: %s</pt></string>
+    <string name="cheevos_type_here"><en>Type here</en><pt>Digite aqui</pt></string>
+    <string name="cheevos_offline"><en>This version can't reach RetroAchievements (no network library).</en><pt>Esta versão não consegue falar com o RetroAchievements (sem biblioteca de rede).</pt></string>
+    <string name="cheevos_restart_note"><en>Achievements start counting from the next game you start.</en><pt>As conquistas passam a contar a partir do próximo jogo iniciado.</pt></string>
+    <string name="cheevos_logout_confirm"><en>Press again to log out</en><pt>Aperte de novo para sair</pt></string>
+
+    <string name="net_join_address"><en>Join by address</en><pt>Entrar pelo endereço</pt></string>
+    <string name="net_join_address_desc"><en>Type the other device's address, as its waiting screen shows it.</en><pt>Digite o endereço do outro aparelho, como a tela de espera dele mostra.</pt></string>
+    <string name="net_desc_desktop"><en>A 2-player race between two devices on the same network (computers, Steam Decks, phones), each with its own copy of the game and the same ROM. One creates the race and is player 1; the other joins it and is player 2. The race uses the gameplay settings of the device that created it.</en><pt>Uma corrida de 2 jogadores entre dois aparelhos na mesma rede (computadores, Steam Decks, celulares), cada um com o jogo e a mesma ROM. Um cria a corrida e é o jogador 1; o outro entra e é o jogador 2. A corrida usa as configurações de gameplay de quem criou.</pt></string>
+</resources>
