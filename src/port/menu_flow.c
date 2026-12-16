@@ -1202,6 +1202,7 @@ static int MenuEndScreen(TgRegs* r, uint16_t kind) {
       MenuDrawText(r);
     }
     places = false;
+    tg_port_checkpoint_over = true;  // the championship is won: nothing left to carry on
   }
   if(places) {
     tg_bus_write8(0x2101, 0);
@@ -1318,4 +1319,4 @@ void GameInit(TgRegs* r) {
 }
 
 uint8_t tg_port_checkpoint[TG_CHECKPOINT_MAX];
-bool tg_port_checkpoint_new, tg_port_resume;
+bool tg_port_checkpoint_new, tg_port_checkpoint_over, tg_port_resume;

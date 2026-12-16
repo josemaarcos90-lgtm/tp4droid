@@ -18,6 +18,8 @@ public class GameActivity extends SDLActivity {
     static final String EXTRA_ROM = "rom", EXTRA_TOUCH = "touch", EXTRA_LAYOUT = "layout";
     // A 2-player race on the network: "host", or the address to join ("192.168.0.5:47820").
     static final String EXTRA_NET = "net";
+    // The saved championship is carried on from its next race (src/main.c, --continue).
+    static final String EXTRA_CONTINUE = "continue";
 
     static native void nativeTouch(int mask);
     static native void nativeMenu();
@@ -39,6 +41,7 @@ public class GameActivity extends SDLActivity {
         if ("host".equals(net)) args.add("--net-host");
         else if (net != null) { args.add("--net-join"); args.add(net); }
         if (net != null) { args.add("--net-name"); args.add(Build.MODEL.replace('_', ' ')); }
+        if (net == null && getIntent().getBooleanExtra(EXTRA_CONTINUE, false)) args.add("--continue");
         if (rom != null) args.add(rom);
         return args.toArray(new String[0]);
     }

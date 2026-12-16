@@ -61,6 +61,10 @@
     <string name="setting_laps">Contador de voltas</string>
     <string name="setting_laps_desc">Nas corridas do Top Gear, a volta em que você está fica sempre na tela, não só quando você cruza a linha.</string>
     <string name="menu_continue">Continuar campeonato</string>
+    <string name="continue_ask">Continuar o campeonato de onde parou?</string>
+    <string name="continue_ask_desc">%1$s, salvo em %2$s.\n\nSe escolher Não, o jogo começa do início, e este campeonato fica guardado até você terminar uma corrida de um novo.</string>
+    <string name="continue_yes">Sim</string>
+    <string name="continue_no">Não</string>
     <string name="setting_rival">Rival em destaque</string>
     <string name="setting_rival_desc">Nas corridas de 1 jogador do Top Gear: uma estrela em cima do carro do seu rival, o nome RIVAL no lugar de COMPUTER e um aviso na tela enquanto o rival estiver nos boxes.</string>
     <string name="setting_rear">Aviso de carro atrás</string>

@@ -1838,6 +1838,11 @@ static bool runFrame(int samples) {
     tg_port_checkpoint_new = false;
     if(checkpointsOn()) saveCheckpoint();
   }
+  if(tg_port_checkpoint_over) {
+    // The championship's end: its checkpoint (before the last race) isn't offered again.
+    tg_port_checkpoint_over = false;
+    if(checkpointsOn() && canContinue()) SDL_RemovePath(checkpointFile());
+  }
   // A new best race is saved straight away (not while replaying someone's recording).
   if(app.ghostOk && tg_game_ghosts_changed(app.game) && !app.replaying && app.ghostPath[0]) tg_game_save_ghosts(app.game, app.ghostPath);
   if(app.autoSave && !app.replaying && !app.net && app.gameId == TG_GAME_TOPGEAR) {

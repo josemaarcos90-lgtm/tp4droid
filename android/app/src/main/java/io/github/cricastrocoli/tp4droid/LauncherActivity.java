@@ -1032,16 +1032,64 @@ public class LauncherActivity extends Activity {
         message(s.toString());
     }
 
-    private void play() { play(null); }
+    // With a championship saved, asks first whether to carry it on: the game opens at its own
+    // title, as if nothing had been kept.
+    private void play() {
+        java.io.File save = Roms.championship(this, prefs.selected());
+        if (save == null || !prefs.on("auto_save")) { play(null, false); return; }
+        if (asking != null && asking.isShowing()) return;
+        String when = android.text.format.DateUtils.formatDateTime(this, save.lastModified(),
+                android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME);
+        asking = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(R.string.continue_ask)
+                .setMessage(getString(R.string.continue_ask_desc, Roms.name(this, prefs.selected()), when))
+                .setPositiveButton(R.string.continue_yes, (d, w) -> play(null, true))
+                .setNegativeButton(R.string.continue_no, (d, w) -> play(null, false))
+                .show();
+        // Yes chosen to begin with, and the chosen one filled in: a controller has no other way
+        // to tell them apart.
+        for (int b : new int[]{AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE}) {
+            android.widget.Button button = asking.getButton(b);
+            android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+            fill.setColor(ACCENT);
+            fill.setCornerRadius(dp(10));
+            android.graphics.drawable.StateListDrawable back = new android.graphics.drawable.StateListDrawable();
+            back.addState(new int[]{android.R.attr.state_focused}, fill);
+            back.addState(new int[]{android.R.attr.state_selected}, fill);
+            back.addState(new int[]{android.R.attr.state_pressed}, fill);
+            back.addState(new int[0], new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            button.setBackground(back);
+            button.setTextColor(new android.content.res.ColorStateList(
+                    new int[][]{{android.R.attr.state_focused}, {android.R.attr.state_selected}, {android.R.attr.state_pressed}, {}},
+                    new int[]{Color.rgb(30, 16, 40), Color.rgb(30, 16, 40), Color.rgb(30, 16, 40), Color.WHITE}));
+            button.setPadding(dp(22), 0, dp(22), 0);
+        }
+        // After a touch Android gives no button the focus: Yes still shows as chosen, and A takes it.
+        android.widget.Button yes = asking.getButton(AlertDialog.BUTTON_POSITIVE), no = asking.getButton(AlertDialog.BUTTON_NEGATIVE);
+        yes.setSelected(true);
+        no.setOnFocusChangeListener((v, focused) -> yes.setSelected(!focused));
+        asking.setOnKeyListener((d, code, e) -> {
+            if (code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER) return false;
+            if (yes.isFocused() || no.isFocused()) return false;
+            if (e.getAction() == KeyEvent.ACTION_UP) yes.performClick();
+            return true;
+        });
+        yes.requestFocus();
+    }
+
+    private AlertDialog asking;
+
+    private void play(String net) { play(net, false); }
 
     // net: null for one device, "host" to wait for player 2, or the address to join.
-    private void play(String net) {
+    private void play(String net, boolean carryOn) {
         int g = prefs.selected();
         Intent i = new Intent(this, CreditsActivity.class);
         i.putExtra(GameActivity.EXTRA_ROM, Roms.rom(this, g).getAbsolutePath());
         i.putExtra(GameActivity.EXTRA_TOUCH, prefs.touchMode());
         i.putExtra(GameActivity.EXTRA_LAYOUT, prefs.layout(g == Roms.MD_TG2));
         if (net != null) i.putExtra(GameActivity.EXTRA_NET, net);
+        if (carryOn) i.putExtra(GameActivity.EXTRA_CONTINUE, true);
         startActivity(i);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }

@@ -2253,6 +2253,7 @@ static void ending_higher(TgRegs* r) {
 }
 
 static void ending(TgRegs* r) {
+  tg_port_checkpoint_over = true;  // the season is won: nothing left to carry on
   g_ram[0x01D2] = 1;
   md_piece(1);
   credits(r);

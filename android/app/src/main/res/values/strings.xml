@@ -66,6 +66,10 @@
     <string name="setting_laps">Lap counter</string>
     <string name="setting_laps_desc">In Top Gear races, the lap you are on stays on screen all the time, not only when you cross the line.</string>
     <string name="menu_continue">Continue championship</string>
+    <string name="continue_ask">Continue the championship where you left off?</string>
+    <string name="continue_ask_desc">%1$s, saved on %2$s.\n\nWith No, the game starts from the beginning, and this championship is kept until you finish a race in a new one.</string>
+    <string name="continue_yes">Yes</string>
+    <string name="continue_no">No</string>
     <string name="setting_rival">Rival highlight</string>
     <string name="setting_rival_desc">In 1-player Top Gear races: a star over your rival\'s car, the name RIVAL in place of COMPUTER, and a notice on screen while the rival is in the pits.</string>
     <string name="setting_rear">Rear warning</string>

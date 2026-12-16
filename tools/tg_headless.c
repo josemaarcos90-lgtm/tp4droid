@@ -292,6 +292,12 @@ int main(int argc, char** argv) {
       if(t) necdsp_trace = frame == atol(t);
     }
     tg_game_run_frame(game);
+    if(tg_port_checkpoint_over) {  // (every step of Top Gear 3000's ending text says so: once is enough)
+      tg_port_checkpoint_over = false;
+      static bool told;
+      if(!told) printf("frame %ld championship over\n", frame);
+      told = true;
+    }
     if(tg_port_checkpoint_new) {
       tg_port_checkpoint_new = false;
       printf("frame %ld checkpoint (course %d)\n", frame, tg_port_checkpoint[6]);

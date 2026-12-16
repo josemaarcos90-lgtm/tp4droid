@@ -62,6 +62,17 @@ final class Roms {
         return d;
     }
 
+    // The game's saved championship, or null: the same files and sizes as src/main.c
+    // (checkpointFile, canContinue).
+    private static final String[] CHAMPIONSHIPS = {"championship.bin", "championship2.bin", "championship3.state", "championship-md.state"};
+    private static final int[] CHAMPIONSHIP_SIZE = {0x100, 0x11C, 0, 0};  // 0: any
+
+    static File championship(Context c, int game) {
+        File f = new File(dir(c), CHAMPIONSHIPS[game]);
+        long n = f.length();
+        return n > 0 && (CHAMPIONSHIP_SIZE[game] == 0 || n == CHAMPIONSHIP_SIZE[game]) ? f : null;
+    }
+
     static File rom(Context c, int game) { return new File(dir(c), FILES[game]); }
 
     static boolean have(Context c, int game) {

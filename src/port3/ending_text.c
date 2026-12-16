@@ -172,6 +172,7 @@ static bool lang_step(TgRegs* r, uint16_t p) {
 
 // $0A:D595: one step of the ending's text.
 void Tg3EndingText(TgRegs* r) {
+  tg_port_checkpoint_over = true;  // the championship is over: nothing left to carry on
   uint16_t wait = z(r, 0x54);
   if(wait != 0) {
     zs(r, 0x54, (uint16_t) (wait - 1));

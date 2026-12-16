@@ -234,6 +234,7 @@ void tg_port_menu_reset(void);  // after a reset of the machine
 #define TG_CHECKPOINT_MAX 0x11C
 extern uint8_t tg_port_checkpoint[TG_CHECKPOINT_MAX];
 extern bool tg_port_checkpoint_new, tg_port_resume;
+extern bool tg_port_checkpoint_over;  // the championship has ended: its checkpoint is no use now
 extern bool tg_port_full_view;
 extern bool tg_port_net;  // a network race: nothing the game goes by may depend on this screen's width
 extern bool tg_port_side_by_side;  // 2 players in widescreen: the views side by side
