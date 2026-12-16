@@ -1258,11 +1258,22 @@ static void present(void) {
   }
   if(app.filter == FILTER_SCANLINES && dst.h >= picLines * 2) {
     // Darken the lower part of every line, as the gaps between a CRT's scanlines.
-    float line = dst.h / picLines;
+    // A line is rarely a whole number of pixels: each pixel row darkens by how much of it the
+    // gap covers, or the gaps would come out some thicker than others, in bands.
+    double line = (double) dst.h / picLines;
+    int rows = (int) SDL_ceil(dst.h);
     SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 96);
-    for(int y = 0; y < picLines; y++) {
-      SDL_FRect r = {dst.x, dst.y + line * y + line * 0.6f, dst.w, line * 0.4f};
+    for(int row = 0; row < rows; row++) {
+      double covered = 0;
+      for(int y = (int) (row / line); y < picLines && y * line < row + 1; y++) {
+        double from = SDL_max((double) row, (y + 0.6) * line);
+        double to = SDL_min(row + 1.0, (y + 1) * line);
+        if(to > from) covered += to - from;
+      }
+      int alpha = (int) (covered * 96 + 0.5);
+      if(alpha == 0) continue;
+      SDL_FRect r = {dst.x, dst.y + row, dst.w, 1};
+      SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, (Uint8) alpha);
       SDL_RenderFillRect(app.renderer, &r);
     }
     SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_NONE);
