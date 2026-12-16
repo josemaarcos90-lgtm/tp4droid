@@ -3,8 +3,10 @@
 English · **[Português (Brasil)](README.pt-BR.md)**
 
 Four 16-bit racing games on Android, running natively: **Top Gear**, **Top Gear 2** and
-**Top Gear 3000** for the Super NES, and **Top Gear 2** for the Genesis. True widescreen,
-up to 120 fps, races for two over Wi-Fi, touch controls and menus in English and Portuguese.
+**Top Gear 3000** for the Super NES, and **Top Gear 2** for the Genesis. The original Top
+Gear, always split in two, [now fills the whole screen](#top-gear-on-a-single-screen). And all
+four get true widescreen, races for two over Wi-Fi, touch controls and menus in English and
+Portuguese, at up to 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -22,6 +24,29 @@ up to 120 fps, races for two over Wi-Fi, touch controls and menus in English and
 | Top Gear 2 | Top Gear 3000 |
 | ![Top Gear 2 for the Genesis](docs/screenshots/top-gear-2-mega-drive.png) | ![A race for two on the Genesis](docs/screenshots/two-players.png) |
 | Top Gear 2 (Genesis) | Two players, Genesis |
+
+## Top Gear on a single screen
+
+The original Top Gear **always splits the screen in two, even when you play alone**: you race
+in the top half, and the bottom half belongs to your rival, driven by the computer. On the
+Super NES there was no way to turn that off.
+
+Here, the race is all yours. Your view takes the whole screen, and in widescreen:
+
+| | |
+|---|---|
+| ![The original: the rival takes the bottom half](docs/screenshots/top-gear-original-split.png) | ![TP4Droid: the same moment, on a single screen](docs/screenshots/top-gear-single-screen.png) |
+| The original, 1 player: half the screen is the rival's | The same moment in TP4Droid |
+
+It isn't the top half enlarged: the road, the scenery and the cars are drawn again for the
+full height. This view comes from [Top Gear PC](https://github.com/thebradshaw/topgear-pc), and
+it's one of the best things about that project. Here it's on by default, and the options bring
+the split screen back if you miss it.
+
+With the second screen gone, the rival is no longer in sight all the time. That's why we made
+[new ways to keep track of them](#keeping-an-eye-on-the-rival).
+
+The other three games already used the full screen for one player.
 
 ## Download
 
@@ -71,7 +96,7 @@ the Genesis soundtrack to the Super NES Top Gear 2.
 | | Top Gear | Top Gear 2 | Top Gear 3000 | Top Gear 2 (Genesis) |
 |---|:-:|:-:|:-:|:-:|
 | Widescreen races | ✔ | ✔ | ✔ | ✔ |
-| Your view fills the screen (1 player) | ✔ | ✔ | ✔ | ✔ |
+| [Single screen for 1 player](#top-gear-on-a-single-screen) | **new** | as original | as original | as original |
 | High frame rate, up to 120 fps | ✔ | ✔ | | 1 player |
 | 2 players over Wi-Fi | ✔ | ✔ | ✔ | ✔ |
 | Auto-save and Continue championship | ✔ | ✔ | ✔ | ✔ |
@@ -93,17 +118,22 @@ And also:
 - **Filters**: sharp pixels, smooth edges or scanlines, plus TV colours and 4:3 or 8:7.
 - **A launcher made for controllers**, which works just as well by touch.
 
-## Help on the track
+## Keeping an eye on the rival
 
-The original games leave you guessing about a few things. These show them. The arrow
-has a switch in the options, and the rival's star and pit notice share another:
+In the original Top Gear, the bottom half of the screen showed your rival all the time: where
+they were, how they were doing, when they stopped to refuel. Moving to
+[a single screen](#top-gear-on-a-single-screen) took that away, so we made something to put in
+its place:
 
-- **Who is about to overtake you.** An orange arrow lights up on the side the car is coming
-  from, stronger the nearer it gets. In all four games.
-- **Where your rival is.** In Top Gear, a star follows the rival's car, from the grid to the
-  chase.
-- **When your rival stops.** In Top Gear, RIVAL IN PIT blinks while they refuel.
-- **Where the pits are.** In Top Gear, a yellow P on the map, on the tracks that have them.
+- **A star over the rival's car**, from the grid to the chase, so you can tell it from the
+  others.
+- **RIVAL IN PIT** blinks on the screen while they refuel.
+
+The two share a switch in the options. We also added two extras:
+
+- **An arrow for cars about to overtake you**, on the side they're coming from, stronger the
+  nearer they get. It's in all four games, with its own switch.
+- **A yellow P on Top Gear's map**, showing where the pits are on the tracks that have them.
 
 | | |
 |---|---|

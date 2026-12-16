@@ -3,9 +3,10 @@
 **[English](README.md)** · Português (Brasil)
 
 Quatro jogos de corrida de 16 bits no Android, rodando nativamente: **Top Gear**,
-**Top Gear 2** e **Top Gear 3000** de Super Nintendo, e **Top Gear 2** de Mega Drive. Tela
-larga de verdade, até 120 fps, corridas para dois pelo Wi-Fi, controles de toque e menus em
-português e inglês.
+**Top Gear 2** e **Top Gear 3000** de Super Nintendo, e **Top Gear 2** de Mega Drive. O Top
+Gear original, sempre dividido em dois, [agora ocupa a tela inteira](#top-gear-em-tela-única). E
+os quatro ganham tela larga de verdade, corridas para dois pelo Wi-Fi, controles de toque e menus
+em português e inglês, a até 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -23,6 +24,29 @@ português e inglês.
 | Top Gear 2 | Top Gear 3000 |
 | ![Top Gear 2 de Mega Drive](docs/screenshots/top-gear-2-mega-drive.png) | ![Uma corrida para dois no Mega Drive](docs/screenshots/two-players.png) |
 | Top Gear 2 (Mega Drive) | Dois jogadores, Mega Drive |
+
+## Top Gear em tela única
+
+O Top Gear original **sempre divide a tela em duas, mesmo quando você joga sozinho**: você corre
+na metade de cima, e a de baixo é do seu rival, controlado pelo computador. No Super Nintendo não
+havia como desligar isso.
+
+Aqui, a corrida é toda sua. A sua visão ocupa a tela inteira, e em tela larga:
+
+| | |
+|---|---|
+| ![O original: o rival ocupa a metade de baixo](docs/screenshots/top-gear-original-split.png) | ![TP4Droid: o mesmo momento, em tela única](docs/screenshots/top-gear-single-screen.png) |
+| O original, com 1 jogador: metade da tela é do rival | O mesmo momento no TP4Droid |
+
+Não é a metade de cima ampliada: a pista, o cenário e os carros são desenhados de novo para a
+altura toda. Essa visão vem do [Top Gear PC](https://github.com/thebradshaw/topgear-pc), e é um
+dos grandes atrativos daquele projeto. Aqui ela já vem ligada, e as opções trazem a tela dividida
+de volta se você sentir falta.
+
+Sem a segunda tela, o rival deixa de estar à vista o tempo inteiro. Por isso criamos
+[novas formas de acompanhá-lo](#de-olho-no-rival).
+
+Os outros três jogos já usavam a tela cheia para um jogador.
 
 ## Baixar
 
@@ -73,7 +97,7 @@ Drive para o Top Gear 2 de Super Nintendo.
 | | Top Gear | Top Gear 2 | Top Gear 3000 | Top Gear 2 (Mega Drive) |
 |---|:-:|:-:|:-:|:-:|
 | Corridas em tela larga | ✔ | ✔ | ✔ | ✔ |
-| A sua visão ocupa a tela toda (1 jogador) | ✔ | ✔ | ✔ | ✔ |
+| [Tela única para 1 jogador](#top-gear-em-tela-única) | **novo** | como no original | como no original | como no original |
 | Alta taxa de quadros, até 120 fps | ✔ | ✔ | | 1 jogador |
 | 2 jogadores pelo Wi-Fi | ✔ | ✔ | ✔ | ✔ |
 | Salvamento automático e Continuar campeonato | ✔ | ✔ | ✔ | ✔ |
@@ -95,18 +119,21 @@ E também:
 - **Filtros**: pixels nítidos, bordas suaves ou scanlines, além de cores de TV e 4:3 ou 8:7.
 - **Um launcher feito para controles**, que funciona igualmente bem por toque.
 
-## Ajuda na pista
+## De olho no rival
 
-Os jogos originais deixam algumas coisas para você adivinhar. Aqui elas aparecem. A seta
-tem uma chave nas opções, e a estrela e o aviso do rival dividem outra:
+No Top Gear original, a metade de baixo da tela mostrava o seu rival o tempo todo: onde ele
+estava, como ia na corrida, quando parava para reabastecer. A passagem para a
+[tela única](#top-gear-em-tela-única) tirou isso, então criamos algo para pôr no lugar:
 
-- **Quem está para te ultrapassar.** Uma seta laranja acende do lado por onde o carro vem, mais
-  forte quanto mais perto ele chega. Nos quatro jogos.
-- **Onde está o seu rival.** No Top Gear, uma estrela acompanha o carro do rival, da largada à
-  perseguição.
-- **Quando o rival para.** No Top Gear, o aviso RIVAL NO BOX (RIVAL IN PIT em inglês) pisca
-  enquanto ele reabastece.
-- **Onde ficam os boxes.** No Top Gear, um P amarelo no mapa, nas pistas que têm pit stop.
+- **Uma estrela sobre o carro do rival**, da largada à perseguição, para você distingui-lo dos
+  outros.
+- **O aviso RIVAL NO BOX** (RIVAL IN PIT em inglês) pisca na tela enquanto ele reabastece.
+
+Os dois dividem uma chave nas opções. Também acrescentamos dois extras:
+
+- **Uma seta para quem está prestes a te ultrapassar**, do lado por onde o carro vem, mais forte
+  quanto mais perto ele chega. Vale para os quatro jogos e tem a sua própria chave.
+- **Um P amarelo no mapa do Top Gear**, mostrando onde ficam os boxes nas pistas que têm pit stop.
 
 | | |
 |---|---|
