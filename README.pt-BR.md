@@ -13,6 +13,17 @@ português e inglês.
 > [As ROMs](#as-roms). Este é um projeto de fã, sem afiliação nem endosso da Kemco, da Gremlin
 > Graphics, da Vic Tokai, da Nintendo ou da Sega. Top Gear é marca dos seus donos.
 
+## Telas
+
+| | |
+|---|---|
+| ![O launcher](docs/screenshots/launcher-pt-br.png) | ![Top Gear](docs/screenshots/top-gear.png) |
+| O launcher | Top Gear |
+| ![Top Gear 2](docs/screenshots/top-gear-2.png) | ![Top Gear 3000](docs/screenshots/top-gear-3000.png) |
+| Top Gear 2 | Top Gear 3000 |
+| ![Top Gear 2 de Mega Drive](docs/screenshots/top-gear-2-mega-drive.png) | ![Uma corrida para dois no Mega Drive](docs/screenshots/two-players.png) |
+| Top Gear 2 (Mega Drive) | Dois jogadores, Mega Drive |
+
 ## Baixar
 
 Pegue o APK na [versão mais recente](../../releases/latest). Ele precisa do Android 7.0 ou mais
@@ -131,17 +142,6 @@ letreiro original. O idioma é escolhido nas opções, e a sua ROM não é alter
 | Menu principal, Top Gear 2 | A pista |
 | ![A loja](docs/screenshots/portuguese-shop.png) | ![A corrida](docs/screenshots/portuguese-race.png) |
 | A loja | A corrida |
-
-## Telas
-
-| | |
-|---|---|
-| ![O launcher](docs/screenshots/launcher-pt-br.png) | ![Top Gear](docs/screenshots/top-gear.png) |
-| O launcher | Top Gear |
-| ![Top Gear 2](docs/screenshots/top-gear-2.png) | ![Top Gear 3000](docs/screenshots/top-gear-3000.png) |
-| Top Gear 2 | Top Gear 3000 |
-| ![Top Gear 2 de Mega Drive](docs/screenshots/top-gear-2-mega-drive.png) | ![Uma corrida para dois no Mega Drive](docs/screenshots/two-players.png) |
-| Top Gear 2 (Mega Drive) | Dois jogadores, Mega Drive |
 
 ## As ROMs
 

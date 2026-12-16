@@ -12,6 +12,17 @@ up to 120 fps, races for two over Wi-Fi, touch controls and menus in English and
 > This is a fan project, not affiliated with or endorsed by Kemco, Gremlin Graphics,
 > Vic Tokai, Nintendo or Sega. Top Gear is a trademark of its owners.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![The launcher](docs/screenshots/launcher.png) | ![Top Gear](docs/screenshots/top-gear.png) |
+| The launcher | Top Gear |
+| ![Top Gear 2](docs/screenshots/top-gear-2.png) | ![Top Gear 3000](docs/screenshots/top-gear-3000.png) |
+| Top Gear 2 | Top Gear 3000 |
+| ![Top Gear 2 for the Genesis](docs/screenshots/top-gear-2-mega-drive.png) | ![A race for two on the Genesis](docs/screenshots/two-players.png) |
+| Top Gear 2 (Genesis) | Two players, Genesis |
+
 ## Download
 
 Get the APK from the [latest release](../../releases/latest). It needs Android 7.0 or later
@@ -129,17 +140,6 @@ isn't changed.
 | Main menu, Top Gear 2 | The track |
 | ![The shop](docs/screenshots/portuguese-shop.png) | ![The race](docs/screenshots/portuguese-race.png) |
 | The shop | The race |
-
-## Screenshots
-
-| | |
-|---|---|
-| ![The launcher](docs/screenshots/launcher.png) | ![Top Gear](docs/screenshots/top-gear.png) |
-| The launcher | Top Gear |
-| ![Top Gear 2](docs/screenshots/top-gear-2.png) | ![Top Gear 3000](docs/screenshots/top-gear-3000.png) |
-| Top Gear 2 | Top Gear 3000 |
-| ![Top Gear 2 for the Genesis](docs/screenshots/top-gear-2-mega-drive.png) | ![A race for two on the Genesis](docs/screenshots/two-players.png) |
-| Top Gear 2 (Genesis) | Two players, Genesis |
 
 ## The ROMs
 
