@@ -6,7 +6,7 @@ Quatro jogos de corrida de 16 bits no Android, rodando nativamente: **Top Gear**
 **Top Gear 2** e **Top Gear 3000** de Super Nintendo, e **Top Gear 2** de Mega Drive. O Top
 Gear original, sempre dividido em dois, [agora ocupa a tela inteira](#top-gear-em-tela-única). E
 os quatro ganham tela larga de verdade, corridas para dois pelo Wi-Fi, controles de toque e menus
-em português e inglês. Três deles rodam a até 120 fps.
+em português e inglês, e rodam a até 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -75,7 +75,7 @@ criado para este projeto, partindo do nada:
   há código de nenhum outro emulador nele.
 - **A corrida reescrita em C.** A pista, os carros, as batidas, o cenário e o clima foram
   traduzidos do código original do 68000 e conferidos contra ele, com os dois rodando lado a
-  lado. É o que dá à corrida a tela larga e até 120 fps para um jogador.
+  lado. É o que dá à corrida a tela larga e até 120 fps.
 - **O que não foi reescrito roda no nosso Mega Drive.** Os menus e as corridas para dois ainda
   usam o código original da sua ROM.
 
@@ -98,7 +98,7 @@ Drive para o Top Gear 2 de Super Nintendo.
 |---|:-:|:-:|:-:|:-:|
 | Corridas em tela larga | ✔ | ✔ | ✔ | ✔ |
 | [Tela única para 1 jogador](#top-gear-em-tela-única) | **novo** | como no original | como no original | como no original |
-| Alta taxa de quadros, até 120 fps | ✔ | ✔ | | 1 jogador |
+| Alta taxa de quadros, até 120 fps | ✔ | ✔ | ✔ | ✔ |
 | 2 jogadores pelo Wi-Fi | ✔ | ✔ | ✔ | ✔ |
 | Salvamento automático e Continuar campeonato | ✔ | ✔ | ✔ | ✔ |
 | Controles modernos (direção e gatilhos analógicos) | ✔ | ✔ | ✔ | ✔ |
@@ -198,6 +198,14 @@ Por favor, não peça ROMs aqui.
 Funciona só na rede local, não pela internet. Cada aparelho mantém as suas configurações de
 vídeo; as de gameplay são as do aparelho que criou a corrida.
 
+Cada jogador tem a sua própria visão, a tela inteira como na corrida de um jogador, com a visão
+do outro numa janela pequena no alto. No menu de pausa dá para escolher também só a sua visão,
+ou as duas metades como no original, até no meio da corrida.
+
+| Jogador 1, tela larga (Retroid Pocket 6) | Jogador 2, 4:3 (Retroid Pocket Nova) |
+|---|---|
+| ![A visão do jogador 1, com a do jogador 2 na janela](docs/screenshots/wifi-own-view-widescreen.png) | ![A visão do jogador 2, com a do jogador 1 na janela](docs/screenshots/wifi-own-view-4-3.png) |
+
 ## Controles
 
 O direcional ou o analógico esquerdo vira o carro. Com os controles modernos ligados, o gatilho
@@ -215,9 +223,11 @@ retroachievements.org e não é guardada.
 
 ## Limites conhecidos
 
-- As corridas para dois do jogo de Mega Drive não têm os quadros extras da alta taxa de quadros.
-- As corridas do Top Gear 3000 se movem 30 vezes por segundo, contra cerca de 20 no original. O
-  código dele não vai além disso, e os quadros extras para 120 fps ainda não ficam bons nele.
+- As corridas do Top Gear 3000 se movem 30 vezes por segundo, contra cerca de 20 no original, e o
+  código dele não vai além disso. A alta taxa de quadros desenha os quadros do meio.
+- Top Gear 3000 pelo Wi-Fi: ainda podem aparecer algumas falhas visuais que a corrida de 1 jogador
+  não tem mais (árvores aparecendo e sumindo, pequenas marcas na grama e, em tela larga, a pista se
+  partindo nas curvas). Estamos investigando.
 - Só as versões americanas dos jogos são aceitas.
 - Testado num Retroid Pocket 6 e num Retroid Pocket Nova. Se algo estiver errado no seu
   aparelho, [abra uma issue](../../issues) com o modelo e a versão do Android.

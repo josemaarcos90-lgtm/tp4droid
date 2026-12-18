@@ -21,11 +21,12 @@ final class Prefs {
     private final Map<String, Integer> game = new LinkedHashMap<>();
 
     // Android's defaults in the game (src/main.c): widescreen, full-screen view, smooth
-    // motion and high frame rate on; VSync on; the lap counter on; the rest off.
+    // motion and high frame rate on; VSync on; the lap counter on; in network races the
+    // other player's view in a small window; the rest off.
     private static final String[][] DEFAULTS = {
             {"aspect", "0"}, {"filter", "0"}, {"fullscreen", "1"}, {"integer_scale", "0"}, {"rumble", "1"},
-            {"rumble_strong", "0"}, {"keep_music", "0"}, {"md_music", "0"}, {"md_mix", "1"}, {"smooth", "1"}, {"full_view", "1"}, {"tall_road", "0"},
-            {"map_top", "0"}, {"speed_bottom", "0"}, {"wide", "1"}, {"side_by_side", "0"}, {"ghost", "0"},
+            {"rumble_strong", "0"}, {"keep_music", "1"}, {"md_music", "0"}, {"md_mix", "1"}, {"smooth", "1"}, {"full_view", "1"}, {"tall_road", "0"},
+            {"map_top", "0"}, {"speed_bottom", "0"}, {"wide", "1"}, {"side_by_side", "0"}, {"net_own_view", "1"}, {"net_window", "1"}, {"ghost", "0"}, {"best_times", "0"}, {"camera_smoothing", "0"},
             {"auto_save", "1"}, {"high_fps", "1"}, {"tv_colour", "0"}, {"vsync", "1"}, {"rear_warning", "1"}, {"modern_controls", "1"},
             {"stick_deadzone", "4"}, {"lap_counter", "1"}, {"rival_highlight", "1"}, {"blur_fill", "1"}};
 
@@ -56,19 +57,53 @@ final class Prefs {
         for (String[] d : DEFAULTS) game.put(d[0], Integer.parseInt(d[1]));
         // The game's menus in Portuguese when the phone is.
         game.put("language", "pt".equals(java.util.Locale.getDefault().getLanguage()) ? 1 : 0);
-        // Pictures between the game's 60 frames only pay off on a fast screen (90 Hz and up).
-        game.put("high_fps", maxRefresh() >= 89 ? 1 : 0);
+        // Pictures between the game's 60 frames: on by default only on a 120 Hz screen (or
+        // faster). A 90 Hz phone may be too slow for them (a Moto G04 stalled until they were
+        // turned off); it can still turn them on by hand.
+        game.put("high_fps", fastScreen() ? 1 : 0);
         // A 4:3 screen (Pocket Nova and the like) has no room for widescreen: off there.
         game.put("wide", wideScreen() ? 1 : 0);
         String text = read(settingsFile());
-        if (text == null) return;
+        if (text == null) {
+            // A new install: the defaults are right.
+            sp.edit().putBoolean(HIGH_FPS_120, true).putBoolean(KEEP_MUSIC_ON, true).commit();
+            return;
+        }
         for (String line : text.split("\n")) {
             String[] p = line.trim().split("\\s+");
             if (p.length != 2) continue;
+            if (p[0].equals("net_solo") || p[0].equals("net_inset")) continue;  // the first 1.1 tests' names
             try { game.put(p[0], Integer.parseInt(p[1])); } catch (NumberFormatException ignored) {}
         }
         if (!wideScreen()) game.put("wide", 0);  // even when saved on (the game does the same)
+        if (!CAMERA_SMOOTHING && on("camera_smoothing")) set("camera_smoothing", 0);  // off in 1.1, even when saved on
+        // Up to 1.0.4 the default was on from 90 Hz, and the first run saved it: once, on the
+        // update, it goes off below 120 Hz. From then on the saved choice stands.
+        if (!sp.getBoolean(HIGH_FPS_120, false)) {
+            sp.edit().putBoolean(HIGH_FPS_120, true).commit();
+            if (!fastScreen() && on("high_fps")) set("high_fps", 0);
+        }
+        // Up to the 1.1 tests "Música inteira" (Top Gear 2: the tyres' squeal no longer cuts the
+        // music, as it does on the cartridge) was off by default, and the first run saved it off:
+        // once, on the update, it goes on. From then on the saved choice stands.
+        if (!sp.getBoolean(KEEP_MUSIC_ON, false)) {
+            sp.edit().putBoolean(KEEP_MUSIC_ON, true).commit();
+            if (!on("keep_music")) set("keep_music", 1);
+        }
     }
+
+    // Set once "Música inteira" has been turned on (see load).
+    private static final String KEEP_MUSIC_ON = "keep_music_on";
+
+    // "Câmera suave" (hills move the horizon gently): off and hidden in 1.1, by the user's decision
+    // (2026-12-18, glitches in Top Gear 1); true brings the option back.
+    static final boolean CAMERA_SMOOTHING = false;
+
+    // Set once the 90 Hz screens' high frame rate has been turned off (see load).
+    private static final String HIGH_FPS_120 = "high_fps_120hz";
+
+    // The screen can refresh at 120 Hz or more (119.88 counts).
+    private boolean fastScreen() { return maxRefresh() >= 119; }
 
     // The screen is wider than about 3:2 (its long side over its short side).
     static boolean wideScreen(Context c) {
@@ -122,6 +157,10 @@ final class Prefs {
     // The full-screen view: off, on, or on with the tall road.
     int view() { return !on("full_view") ? 0 : on("tall_road") ? 2 : 1; }
     void setView(int v) { set("full_view", v > 0 ? 1 : 0); set("tall_road", v == 2 ? 1 : 0); }
+
+    // Network races: both views, only this device's, or that with the other's in a small window.
+    int netView() { return !on("net_own_view") ? 0 : on("net_window") ? 2 : 1; }
+    void setNetView(int v) { set("net_own_view", v > 0 ? 1 : 0); set("net_window", v == 2 ? 1 : 0); }
 
     // Rumble: off, light, strong.
     int rumble() { return !on("rumble") ? 0 : on("rumble_strong") ? 2 : 1; }

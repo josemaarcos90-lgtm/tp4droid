@@ -14,11 +14,12 @@ uint8_t tg3_race_flags = 1;  // the PPU flags of this race's frames (road.c)
 // Top Gear 3000's own code doesn't allow for a step of one frame (its timer and some of its
 // tables start at two), so smooth motion here is every second frame.
 static void pace(TgRegs* r, uint16_t bit, uint16_t resume) {
+  tg_port_raced = true;
   uint16_t frames = (uint16_t) (tg_port_race_frames < 2 ? 2 : tg_port_race_frames);
   for(;;) {
     // Widescreen and high frame rate: every frame shown while the race waits is a race
     // frame too (the picture built before the wait keeps its PPU_NEW_PICTURE).
-    if(tg_port_wide_margin || tg_port_interp) tg_port_race_frame |= tg3_race_flags;
+    if(tg_port_wide_margin || tg_port_interp || tg_port_solo_view || tg_port_smooth_hills) tg_port_race_frame |= tg3_race_flags;
     uint16_t b8 = ram16(0x00B8);
     if(!(b8 & bit) && ram16(0x00BA) >= frames) {
       r->a = bit;

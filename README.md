@@ -6,7 +6,7 @@ Four 16-bit racing games on Android, running natively: **Top Gear**, **Top Gear 
 **Top Gear 3000** for the Super NES, and **Top Gear 2** for the Genesis. The original Top
 Gear, always split in two, [now fills the whole screen](#top-gear-on-a-single-screen). And all
 four get true widescreen, races for two over Wi-Fi, touch controls and menus in English and
-Portuguese. Three of them run at up to 120 fps.
+Portuguese, and they run at up to 120 fps.
 
 ![TP4Droid](branding/banner.png)
 
@@ -74,7 +74,7 @@ this project, starting from nothing:
   code from any other emulator in it.
 - **The race rewritten in C.** The road, the cars, the collisions, the scenery and the weather
   were translated from the original 68000 code, and checked against it as both ran side by
-  side. It's what gives the race widescreen and up to 120 fps for one player.
+  side. It's what gives the race widescreen and up to 120 fps.
 - **What isn't rewritten runs on our Genesis.** The menus, and races for two, still use the
   original code from your ROM.
 
@@ -97,7 +97,7 @@ the Genesis soundtrack to the Super NES Top Gear 2.
 |---|:-:|:-:|:-:|:-:|
 | Widescreen races | ✔ | ✔ | ✔ | ✔ |
 | [Single screen for 1 player](#top-gear-on-a-single-screen) | **new** | as original | as original | as original |
-| High frame rate, up to 120 fps | ✔ | ✔ | | 1 player |
+| High frame rate, up to 120 fps | ✔ | ✔ | ✔ | ✔ |
 | 2 players over Wi-Fi | ✔ | ✔ | ✔ | ✔ |
 | Auto-save and Continue championship | ✔ | ✔ | ✔ | ✔ |
 | Modern controls (analog steering and triggers) | ✔ | ✔ | ✔ | ✔ |
@@ -198,6 +198,14 @@ Please don't ask for ROMs here.
 It works on a local network only, not over the internet. Each device keeps its own video
 settings; the gameplay settings are those of the device that created the race.
 
+Each player gets their own view, the full screen as in a race for one, with the other player's
+view in a small window at the top. In the pause menu you can also pick only your own view, or
+the two halves as in the original, even during the race.
+
+| Player 1, widescreen (Retroid Pocket 6) | Player 2, 4:3 (Retroid Pocket Nova) |
+|---|---|
+| ![Player 1's own view, with player 2's in the window](docs/screenshots/wifi-own-view-widescreen.png) | ![Player 2's own view, with player 1's in the window](docs/screenshots/wifi-own-view-4-3.png) |
+
 ## Controls
 
 The D-pad or left stick steers. With the modern controls on, the right trigger accelerates and
@@ -215,9 +223,11 @@ retroachievements.org and isn't kept.
 
 ## Known limits
 
-- Races for two on the Genesis game don't have the extra frames of high frame rate.
-- Top Gear 3000's races move 30 times a second, up from about 20 in the original. Its code
-  can't go faster, and the extra frames for 120 fps don't look right in it yet.
+- Top Gear 3000's races move 30 times a second, up from about 20 in the original, and its code
+  can't go faster. High frame rate draws the frames in between.
+- Top Gear 3000 over Wi-Fi: some visual glitches the 1-player race no longer has can still show up
+  (trees popping in and out, small marks on the grass and, in widescreen, the road breaking up on
+  bends). We are looking into it.
 - Only the USA versions of the games are supported.
 - Tested on a Retroid Pocket 6 and a Retroid Pocket Nova. If something is wrong on your
   device, please [open an issue](../../issues) with its model and Android version.

@@ -43,5 +43,17 @@ static void sprite_finish(TgRegs* r, uint16_t oam, uint8_t end) {
   }
 }
 
-void Tg3SpriteFinish(TgRegs* r) { sprite_finish(r, 0, 0x86); }
+// One player's view of a 2-player race: that player's 1-player view of this picture
+// (solo_view.c), once both halves' sprites are done.
+void tg3_solo_pass(TgRegs* r, int player);
+extern bool tg3_two_views;
+void Tg3SpriteFinish(TgRegs* r) {
+  sprite_finish(r, 0, 0x86);
+  if(tg_port_solo_view && tg3_two_views) tg3_solo_pass(r, tg_port_solo_view);
+}
 void Tg3SpriteFinishBottom(TgRegs* r) { sprite_finish(r, 0x440, 0x88); }
+void tg3_solo_finish(TgRegs* r, int player) {
+  TgRegs in = *r;
+  if(player == 2) sprite_finish(r, 0x440, 0x88); else sprite_finish(r, 0, 0x86);
+  *r = in;
+}

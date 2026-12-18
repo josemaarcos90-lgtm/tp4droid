@@ -6,6 +6,9 @@
 #define DPB 0x0400u
 
 void Tg2ObjectPass(TgRegs* r);
+void tg2_solo_pass(TgRegs* r, int p, bool two);
+void tg2_solo_key(void);
+bool tg2_solo_checking(void);
 
 static bool g_two_views;  // the ghost car is for 1-player races only
 
@@ -120,6 +123,10 @@ static void close_lists(uint16_t n, uint16_t v) {
 
 // $0B:8000. One player: the full-screen view.
 void Tg2DrawObjects1P(TgRegs* r) {
+  // TG_SOLO_CHECK (a test): the pass the 1-player view of a 2-player race makes, here in a
+  // 1-player race, where the PPU checks it against the picture the game makes (ppu_full.c).
+  bool check = tg2_solo_checking();
+  if(check) tg2_solo_pass(r, 0, false);
   g_two_views = false;
   uint16_t d = r->d;
   uint8_t db = r->db;
@@ -139,10 +146,14 @@ void Tg2DrawObjects1P(TgRegs* r) {
   view_run(r, 0, 0x00DF, 0x00E0);
   r->d = d;
   r->db = db;
+  if(check) tg2_solo_key();
 }
 
 // $0B:818A. Two players: player 2's view (bottom half) first, then player 1's (top).
 void Tg2DrawObjects2P(TgRegs* r) {
+  // One player's view of a 2-player race: that view as the 1-player race draws it, from
+  // the state the frame's own work starts from (solo_view.c).
+  if(tg_port_solo_view) tg2_solo_pass(r, tg_port_solo_view - 1, true);
   g_two_views = true;
   uint16_t d = r->d;
   uint8_t db = r->db;
@@ -193,6 +204,41 @@ void Tg2DrawObjects2P(TgRegs* r) {
   close_lists(0x0004, 0x9C40);
   r->d = d;
   r->db = db;
+  if(tg_port_solo_view) tg2_solo_key();
+}
+
+// The 1-player view of player p (0 or 1) of a 2-player race, on a copy of the state
+// (solo_view.c): the one-player screen's view and clip window, into the player's own sprite
+// buffer (whose HUD sprites stay), with the cars in the slots the player's half has.
+void tg2_solo_objects(TgRegs* r, int p, bool two) {
+  bool views = g_two_views;
+  g_two_views = true;  // no ghost car: the race is a 2-player one
+  uint16_t d = r->d;
+  uint8_t db = r->db;
+  select_buffers(0x0BF0, 0x0FF0);
+  if(p) zs(0x2C, (w(0x0124) & 0x8000) ? 0x17F0 : 0x13F0);
+  zs(0xCA, p ? 0x0144 : 0x0140);
+  zs(0x30, 0x00E0);
+  view_setup(p, 0x00A8, 0x00BF);
+  zs(0x4E, 0xBE80);  // the segment list the 1-player view built (road.c tg2_solo_road)
+  uint16_t me = w(p ? 0x0138 : 0x0136), you = w(p ? 0x0136 : 0x0138), other = w(0x013A);
+  uint16_t meTag = p ? 0x86 : 0x85, youTag = p ? 0x85 : 0x86;
+  if(!two) you = other, g_two_views = false;  // a 1-player race (TG_SOLO_CHECK): no rival player
+  if(me == other) {
+    car_slot(0xDC, me, 0x84);
+    if(two) car_slot(0xE2, you, youTag);
+    else car_slot_none(0xE2);
+    car_slot_none(0xE8);
+  } else {
+    car_slot(0xDC, me, meTag);
+    car_slot(0xE2, other, 0x84);
+    if(other == you) car_slot_none(0xE8);
+    else car_slot(0xE8, you, youTag);
+  }
+  view_run(r, p, 0x00DF, 0x00E0);
+  r->d = d;
+  r->db = db;
+  g_two_views = views;
 }
 
 // The cars, in track order ($C3E8 holds 20 offsets into the car records at $C410).

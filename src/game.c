@@ -52,6 +52,7 @@ TgGame* tg_game_create(const TgRom* rom) {
   game->snes->ppu->winEdge = tg3 ? 1 : 0;   // and it borders the screen with its windows
   game->snes->ppu->hudMsgScaled = rom->game == TG_GAME_TOPGEAR;
   game->snes->ppu->hudLeft = tg3 ? 100 : 64;
+  game->snes->ppu->viewLow = tg3;
   game->snes->ppu->hudRight = tg3 ? 152 : 160;
   game->tg3 = tg3;
   if(!snes_loadRom(game->snes, rom->data, (int) rom->size)) {
@@ -148,12 +149,30 @@ bool tg_game_set_md_music(TgGame* game, const uint8_t* mdRom, size_t size, int r
   return game->md != NULL;
 }
 
+extern uint8_t tg3_race_flags;
+extern bool tg3_two_views;
+
+// Top Gear 3000 waits out a pause in loops of its own ($02:884B with one player, $02:8E33 with
+// two), away from the race's: its frames are shown as the race's were (PPU_RACE_FRAME...), or
+// the picture went back to the split screen, or to the narrow one. Those routines wait with
+// $02:841E, called from them; the last wait, when the race is quit, is in them.
+static bool tg3Paused(const TgGame* game) {
+  const uint8_t* ram = game->snes->ram;
+  const Cpu* cpu = game->snes->cpu;
+  if(!(ram[0x26] & 0x10) || (cpu->k & 0x7F) != 2) return false;
+  uint16_t pc = cpu->pc;
+  if(pc >= 0x841E && pc <= 0x8427) pc = (uint16_t) (ram[(uint16_t) (cpu->sp + 1) & 0x1FFF] | ram[(uint16_t) (cpu->sp + 2) & 0x1FFF] << 8);
+  return (pc >= 0x884B && pc < 0x8911) || (pc >= 0x8E33 && pc < 0x8F47);
+}
+
 void tg_game_run_frame(TgGame* game) {
   if(game->mdg) {
     md_tg2_run_frame(game->mdg);
     if(md_tg2_checkpoint(game->mdg)) tg_port_checkpoint_new = true;
+    if(md_tg2_front_end(game->mdg)) tg_port_checkpoint_fresh = true;
     return;
   }
+  if(game->tg3 && game->snes->ppu->raceFrame && tg3Paused(game)) tg_port_race_frame |= tg3_race_flags;
   snes_runFrame(game->snes);
   if(game->snes->dma->quick) game->snes->dma->quick--;
   if(game->md) {
@@ -269,18 +288,38 @@ void tg_game_dump_ppu(TgGame* game, const char* path) {
   Ppu* ppu = game->snes->ppu;
   fwrite(ppu->vram, sizeof(ppu->vram), 1, f);
   fwrite(ppu->cgram, sizeof(ppu->cgram), 1, f);
-  fwrite(ppu->oam, sizeof(ppu->oam), 1, f);
-  fwrite(ppu->highOam, sizeof(ppu->highOam), 1, f);
+  fwrite(ppu->oam, 2, 0x100, f);  // the SNES's OAM (not the extra entries)
+  fwrite(ppu->highOam, 1, 0x20, f);
   fclose(f);
 }
 
 static void updateRedraw(TgGame* game) {
   if(game->mdg) return;
-  bool on = tg_port_full_view || tg_port_wide_margin > 0 || tg_port_interp;
+  bool on = tg_port_full_view || tg_port_solo_view || tg_port_wide_margin > 0 || tg_port_interp || tg_port_smooth_hills;
   tg_port_race_frame = 0;
+  game->snes->ppu->fullShown = 0;
+  game->snes->ppu->insetShown = false;
+  game->snes->ppu->soloInset = tg_port_solo_inset;
+  float x, y, iw, ih;
+  tg_game_inset_rect(game, &x, &y, &iw, &ih);
+  game->snes->ppu->insetX0 = (int16_t) (x - tg_port_wide_margin - 2);
+  game->snes->ppu->insetX1 = (int16_t) (x - tg_port_wide_margin + iw + 2);
+  game->snes->ppu->insetY1 = (int16_t) (y + ih + 2);
   game->snes->ppu->objGrounds = on ? tg_port_obj_grounds : NULL;
+  // Top Gear 3000, one player's view of a 2-player race: drawn as the 1-player view.
+  extern bool tg3_solo_rows(const uint16_t* half, const uint16_t* oam, int player, PpuSoloRow* rows, PpuSoloObjs* objs);
+  extern void tg3_solo_forget(void);
+  // Top Gear 2 too (port2/solo_view.c).
+  extern bool tg2_solo_rows(const uint16_t* half, const uint16_t* oam, int player, PpuSoloRow* rows, PpuSoloObjs* objs);
+  extern void tg2_solo_forget(void);
+  if(game->snes->ppu->soloRows == NULL) tg3_solo_forget(), tg2_solo_forget();
+  game->snes->ppu->soloRows = !on ? NULL : game->tg3 ? tg3_solo_rows : game->tg2 ? tg2_solo_rows : NULL;
+  game->snes->ppu->soloKind = game->tg2 ? 2 : 0;
   game->snes->ppu->raceFrame = on ? &tg_port_race_frame : NULL;
   game->snes->ppu->wideMargin = tg_port_wide_margin;
+  // Top Gear 3000's sprites past the 128th, in widescreen (port3/dsp_objects.c).
+  extern PpuObjExtra tg3_obj_extra[PPU_EXTRA_LISTS];
+  game->snes->ppu->objExtra = game->tg3 && tg_port_wide_margin > 0 ? tg3_obj_extra : NULL;
   // Top Gear 2's tunnels say where their edges are on the wider screen (port2/windows.c).
   bool winWide = game->tg2 && tg_port_wide_margin > 0;
   game->snes->ppu->winWide = winWide ? tg_port_win_wide : NULL;
@@ -295,6 +334,10 @@ void tg_game_set_full_view(TgGame* game, bool on) {
 
 void tg_game_set_md_portuguese(TgGame* game, bool on) {
   if(game->mdg) md_tg2_set_portuguese(game->mdg, on);
+}
+
+void tg_game_set_md_two_paced(TgGame* game, bool on) {
+  if(game->mdg) md_tg2_set_two_paced(game->mdg, on);
 }
 
 void tg_game_set_md_smooth(TgGame* game, bool on) {
@@ -312,13 +355,39 @@ void tg_game_set_interp(TgGame* game, bool on) {
   ppu->objAnchorYs = tg_port_obj_ay;
   ppu->lineDepths = on && !game->tg2 && !game->tg3 ? tg_port_line_depth : NULL;  // Top Gear 2 and 3000: blended by scroll
   ppu->interpSpans = on && game->tg3;  // Top Gear 3000's pictures last two or three frames
+  ppu->twoViews = game->tg3 ? &tg3_two_views : NULL;
   ppu->lineCams = tg_port_line_cam;
   updateRedraw(game);
 }
 
+uint8_t tg_game_race_view(const TgGame* game) {
+  if(game->mdg) {
+    const MdWide* w = &md_tg2_md(game->mdg)->wide;
+    return !w->race || !w->two || w->solo == NULL ? 0 : w->solo->player == 2 ? 2 | 64 | 128 : 2 | 64;   // PPU_FULL_VIEW, PPU_SOLO, PPU_SOLO_BOTTOM
+  }
+  return game->snes->ppu->fullShown;
+}
 bool tg_game_interp(TgGame* game, float t) { return game->mdg ? md_tg2_between(game->mdg, t) : ppu_interpCompose(game->snes->ppu, t); }
 
 void tg_game_set_tall_road(TgGame* game, bool on) { if(game->snes) game->snes->ppu->roadScale = on ? 2.0f : 0; }
+
+static void updateFlags(TgGame* game);
+
+void tg_game_set_camera_smoothing(TgGame* game, bool on) {
+  if(game->mdg) return;
+  Ppu* ppu = game->snes->ppu;
+  bool hills = on && (game->tg2 || game->tg3);
+  if(on == ppu->camSmooth && hills == tg_port_smooth_hills) return;
+  ppu->camSmooth = on;
+  tg_port_smooth_hills = hills;
+  // Where each game's road starts on level ground, and the line its car stands on.
+  ppu->tallRow = (int16_t) (game->tg3 ? 171 : 164);
+  ppu->tallAnchor = (int16_t) (game->tg3 ? 211 : 215);
+  ppu->objGroundOrder = game->tg3;  // its objects carry their place in the list
+  updateRedraw(game);
+  updateFlags(game);
+}
+
 void tg_game_set_hud_layout(TgGame* game, bool mapTop, bool speedBottom) {
   if(game->mdg) return;
   game->snes->ppu->hudMapTop = mapTop;
@@ -353,12 +422,51 @@ void tg_game_unlock(TgGame* game, const uint8_t open[3]) {
 
 static void updateFlags(TgGame* game) {
   if(game->mdg) return;
-  game->snes->ppu->objFlags = tg_port_ghost || tg_port_wide_margin > 0 ? tg_port_obj_flags : NULL;
+  game->snes->ppu->objFlags = tg_port_ghost || tg_port_wide_margin > 0 || tg_port_smooth_hills ? tg_port_obj_flags : NULL;
 }
 
 void tg_game_set_ghost(TgGame* game, bool on) {
   tg_port_ghost = on;
   updateFlags(game);
+}
+
+void tg_game_set_best_times(TgGame* game, bool on, int player) {
+  (void) game;
+  tg_port_best_times = on;
+  tg_port_best_player = (uint8_t) player;
+}
+
+bool tg_game_best_times_changed(TgGame* game) {
+  (void) game;
+  bool c = tg_port_best_changed;
+  tg_port_best_changed = false;
+  return c;
+}
+
+// File: text, one "course frames" line per course with a time.
+bool tg_game_save_best_times(TgGame* game, const char* path) {
+  (void) game;
+  FILE* f = fopen(path, "w");
+  if(f == NULL) return false;
+  fputs("# Top Gear: best race time on each course (course number, then frames at 60 a second)\n", f);
+  for(int c = 0; c < TG_BEST_COURSES; c++)
+    if(tg_port_best[c] != 0) fprintf(f, "%d %u\n", c, (unsigned) tg_port_best[c]);
+  return fclose(f) == 0;
+}
+
+bool tg_game_load_best_times(TgGame* game, const char* path) {
+  (void) game;
+  FILE* f = fopen(path, "r");
+  if(f == NULL) return false;
+  char line[128];
+  while(fgets(line, sizeof(line), f)) {
+    int c;
+    unsigned t;
+    if(line[0] == '#' || sscanf(line, "%d %u", &c, &t) != 2) continue;
+    if(c >= 0 && c < TG_BEST_COURSES && t > 0 && t < 0x8000) tg_port_best[c] = (uint16_t) t;
+  }
+  fclose(f);
+  return true;
 }
 
 bool tg_game_ghosts_changed(TgGame* game) {
@@ -423,6 +531,29 @@ void tg_game_set_side_by_side(TgGame* game, bool on) {
   tg_port_side_by_side = on;
 }
 
+void tg_game_set_solo_view(TgGame* game, int player, bool inset) {
+  tg_port_solo_view = (uint8_t) (player == 1 || player == 2 ? player : 0);
+  tg_port_solo_inset = tg_port_solo_view && inset;
+  if(game->mdg) { md_tg2_set_solo(game->mdg, tg_port_solo_view, tg_port_solo_inset); return; }
+  updateRedraw(game);
+}
+
+const uint32_t* tg_game_inset_pixels(const TgGame* game) {
+  if(game->mdg) return md_tg2_inset_pixels(game->mdg);
+  return game->snes->ppu->insetShown ? game->snes->ppu->insetBuffer : NULL;
+}
+
+void tg_game_inset_rect(const TgGame* game, float* x, float* y, float* w, float* h) {
+  float width = (float) (256 + 2 * tg_port_wide_margin);
+  *w = TG_INSET_W * 0.4f;
+  *h = TG_INSET_H * 0.4f;
+  *x = (width - *w) / 2;
+  *y = 5;
+  // Top Gear's speedometer is the last 96 pixels: on a narrow (4:3) picture, left of it.
+  if(!game->mdg && !game->tg2 && !game->tg3 && *x > width - 102 - *w) *x = width - 102 - *w;
+  if(game->tg3) *y = 27;  // below its timer
+}
+
 void tg_game_set_wide(TgGame* game, int margin) {
   if(margin < 0) margin = 0;
   if(margin > PPU_WIDE_MAX) margin = PPU_WIDE_MAX;
@@ -459,6 +590,8 @@ void tg_game_set_trace(TgGame* game, void* file) {
   game->trace = file;
   updateHooks(game);
 }
+
+int tg_game_md_course(const TgGame* game) { return game->mdg ? md_tg2_course(game->mdg) : 0; }
 
 const uint8_t* tg_game_wram(const TgGame* game) {
   return game->mdg ? kNoWram : game->snes->ram;

@@ -740,9 +740,11 @@ void Tg2RaceVblank1P(TgRegs* r) {
 
 static void race_vblank_1p(TgRegs* r) {
   // Widescreen: this frame is a race frame, which the PPU redraws wider (PPU_RACE_FRAME).
-  if(tg_port_wide_margin || tg_port_interp) tg_port_race_frame = 1;
-  uint32_t db = (uint32_t) r->db << 16;
+  // Camera smoothing: the race (not its pause screen) is redrawn with its hills smoothed (PPU_HILLS).
   uint16_t mode = w(0x0100);
+  if(tg_port_wide_margin || tg_port_interp || tg_port_smooth_hills)
+    tg_port_race_frame = (uint8_t) (1 | (tg_port_smooth_hills && !neg(mode) ? 128 : 0));
+  uint32_t db = (uint32_t) r->db << 16;
   tg2_md_paused = neg(mode);  // the Mega Drive music (an enhancement) waits with the pause
   bool changed = mode != w(0x00F2);
   if(changed) {
@@ -978,7 +980,10 @@ void Tg2RaceVblank2P(TgRegs* r) {
 
 static void race_vblank_2p(TgRegs* r) {
   // widescreen: see Tg2RaceVblank1P; side by side: each view full height in half the width
-  if(tg_port_wide_margin || tg_port_interp) tg_port_race_frame = (uint8_t) (1 | (tg_port_side_by_side && tg_port_wide_margin && !neg(w(0x0100)) ? 4 : 0));
+  if(tg_port_wide_margin || tg_port_interp || tg_port_solo_view) tg_port_race_frame = (uint8_t) (1 | (tg_port_side_by_side && tg_port_wide_margin ? 4 : 0));
+  // Network races with only this player's view: over the whole screen, paused too.
+  // PPU_FULL_VIEW, PPU_SOLO and PPU_SOLO_BOTTOM.
+  if(tg_port_solo_view) tg_port_race_frame = (uint8_t) (1 | 2 | 64 | (tg_port_solo_view == 2 ? 128 : 0));
   uint32_t db = (uint32_t) r->db << 16;
   uint16_t mode = w(0x0100);
   tg2_md_paused = neg(mode);  // the Mega Drive music (an enhancement) waits with the pause

@@ -49,6 +49,7 @@ add_library(tgcore STATIC
   src/port2/registry.c
   src/port3/registry.c
   src/port3/dsp_objects.c
+  src/port3/solo_view.c
   src/port3/engine.c
   src/port3/player_setup.c
   src/port3/track_position.c
@@ -81,6 +82,7 @@ add_library(tgcore STATIC
   src/port3/teletype.c
   src/port3/lang3.c
   src/port3/race_pace.c
+  src/port3/irq_wait.c
   src/port3/ghost.c
   src/port3/objects.c
   src/port3/road.c
@@ -95,6 +97,7 @@ add_library(tgcore STATIC
   src/port2/video.c
   src/port2/road.c
   src/port2/objects.c
+  src/port2/solo_view.c
   src/port2/objpass.c
   src/port2/ghost.c
   src/port2/colours.c
@@ -116,6 +119,7 @@ add_library(tgcore STATIC
   src/port/drive.c
   src/port/render.c
   src/port/ghost.c
+  src/port/best_times.c
   src/port/setup.c
   src/port/tilecache.c
   src/port/hud.c
@@ -263,6 +267,18 @@ enable_testing()
 add_executable(test_core tests/test_core.c)
 target_link_libraries(test_core PRIVATE tgcore)
 add_test(NAME core COMMAND test_core)
+add_executable(rear_warning_test tests/rear_warning_test.c)
+target_include_directories(rear_warning_test PRIVATE src)
+if(UNIX)
+  target_link_libraries(rear_warning_test PRIVATE m)
+endif()
+add_test(NAME rear_warning COMMAND rear_warning_test)
+if(UNIX)
+  # Network races need the same TP4Droid on both devices; each says which one to update.
+  add_executable(net_version_test tests/net_version_test.c src/netplay.c)
+  target_link_libraries(net_version_test PRIVATE tgcore)
+  add_test(NAME net_version COMMAND net_version_test)
+endif()
 add_executable(z80_test tests/md/z80_test.c)
 target_link_libraries(z80_test PRIVATE tgcore)
 add_test(NAME z80 COMMAND z80_test)
@@ -281,12 +297,40 @@ add_test(NAME md_wide_off COMMAND md_wide_test "${TG2_MD_TEST_ROM}")
 add_executable(md_native_test tests/md/md_native_test.c)
 target_link_libraries(md_native_test PRIVATE tgcore)
 add_test(NAME md_native COMMAND md_native_test "${TG2_MD_TEST_ROM}")
+add_executable(md_two_test tests/md/md_two_test.c)
+target_link_libraries(md_two_test PRIVATE tgcore)
+add_test(NAME md_two COMMAND md_two_test "${TG2_MD_TEST_ROM}")
+add_executable(md_two_sky_test tests/md/md_two_sky_test.c)
+target_link_libraries(md_two_sky_test PRIVATE tgcore)
+add_test(NAME md_two_sky COMMAND md_two_sky_test "${TG2_MD_TEST_ROM}")
+add_executable(md_solo_view_test tests/md/md_solo_view_test.c)
+target_link_libraries(md_solo_view_test PRIVATE tgcore)
+add_test(NAME md_solo_view COMMAND md_solo_view_test "${TG2_MD_TEST_ROM}")
+add_executable(md_solo_p2_test tests/md/md_solo_p2_test.c)
+target_link_libraries(md_solo_p2_test PRIVATE tgcore)
+add_test(NAME md_solo_p2 COMMAND md_solo_p2_test "${TG2_MD_TEST_ROM}")
+add_executable(md_two_cars_test tests/md/md_two_cars_test.c)
+target_link_libraries(md_two_cars_test PRIVATE tgcore)
+add_test(NAME md_two_cars COMMAND md_two_cars_test "${TG2_MD_TEST_ROM}")
+add_executable(md_net_p2_pose_test tests/md/md_net_p2_pose_test.c)
+target_link_libraries(md_net_p2_pose_test PRIVATE tgcore)
+add_test(NAME md_net_p2_pose COMMAND md_net_p2_pose_test "${TG2_MD_TEST_ROM}"
+  ${CMAKE_SOURCE_DIR}/tests/inputs/megadrive/net_p2_tunnel.txt)
 add_executable(md_draw_test tests/md/md_draw_test.c)
 target_link_libraries(md_draw_test PRIVATE tgcore)
 add_test(NAME md_draw COMMAND md_draw_test "${TG2_MD_TEST_ROM}")
 add_executable(md_between_test tests/md/md_between_test.c)
 target_link_libraries(md_between_test PRIVATE tgcore)
 add_test(NAME md_between COMMAND md_between_test "${TG2_MD_TEST_ROM}")
+add_executable(md_rumble_test tests/md/md_rumble_test.c)
+target_link_libraries(md_rumble_test PRIVATE tgcore)
+add_test(NAME md_rumble COMMAND md_rumble_test "${TG2_MD_TEST_ROM}")
+add_executable(md_save_test tests/md/md_save_test.c)
+target_link_libraries(md_save_test PRIVATE tgcore)
+add_test(NAME md_save COMMAND md_save_test "${TG2_MD_TEST_ROM}")
+add_executable(md_season_test tests/md/md_season_test.c)
+target_link_libraries(md_season_test PRIVATE tgcore)
+add_test(NAME md_season COMMAND md_season_test "${TG2_MD_TEST_ROM}")
 add_executable(md_smooth_test tests/md/md_smooth_test.c)
 target_link_libraries(md_smooth_test PRIVATE tgcore)
 add_test(NAME md_smooth COMMAND md_smooth_test "${TG2_MD_TEST_ROM}")
@@ -301,7 +345,7 @@ if(UNIX)
   target_link_libraries(net_wide_test PRIVATE tgcore)
   # Network races with two widths: the same game on both (skipped without the ROMs, which are
   # read here as the options further down set them).
-  foreach(spec "TG|race_2p|14000" "TG2|topgear2/race_2p|14000" "TG2|topgear2/first_race|5000" "TG3|topgear3000/race_2p|14000")
+  foreach(spec "TG|race_2p_native|14000" "TG2|topgear2/race_2p|14000" "TG2|topgear2/first_race|5000" "TG3|topgear3000/race_2p|14000")
     string(REPLACE "|" ";" spec "${spec}")
     list(GET spec 0 rom)
     list(GET spec 1 input)
@@ -311,6 +355,15 @@ if(UNIX)
       add_test(NAME net_wide_${name}_${smooth} COMMAND net_wide_test "${${rom}_TEST_ROM}"
         ${CMAKE_SOURCE_DIR}/tests/inputs/${input}.txt ${frames} 0 43 ${smooth} 1 0)
     endforeach()
+  endforeach()
+  # ...and each showing only its own player's view.
+  foreach(smooth 0 1)
+    add_test(NAME net_solo_${smooth} COMMAND net_wide_test "${TG_TEST_ROM}"
+      ${CMAKE_SOURCE_DIR}/tests/inputs/race_2p_native.txt 14000 0 43 ${smooth} 1 0 1)
+    add_test(NAME net_solo_tg2_${smooth} COMMAND net_wide_test "${TG2_TEST_ROM}"
+      ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2/race_2p.txt 14000 0 43 ${smooth} 1 0 1)
+    add_test(NAME net_solo_tg3_${smooth} COMMAND net_wide_test "${TG3_TEST_ROM}"
+      ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000/race_2p.txt 14000 0 43 ${smooth} 1 0 1)
   endforeach()
 endif()
 if(TG_TEST_ROM)
@@ -375,6 +428,22 @@ if(TG_TEST_ROM)
     add_test(NAME race_loop_c COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/shift_compare.py
       --bin $<TARGET_FILE:tg_headless> --rom ${TG_TEST_ROM} --input ${CMAKE_SOURCE_DIR}/tests/inputs/race_2p.txt --frames 14000)
     set_tests_properties(race_loop_c PROPERTIES LABELS long TIMEOUT 3600)
+    # High frame rate in 2 players: player 2's view mustn't move with player 1's input.
+    add_test(NAME interp_2p_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/view_independence.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs)
+    # ... and the pictures in between keep the road's shape (no bent edges).
+    add_test(NAME interp_road_shape COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/interp_road_shape.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG_TEST_ROM} --input ${CMAKE_SOURCE_DIR}/tests/inputs/race_2p_native.txt
+      --from 5200 --frames 5700)
+    # Camera smoothing over hills: no black band between the scenery and the hill.
+    add_test(NAME tg1_camera_black COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg1_camera_black.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs)
+    # Full view at 120 fps on Los Angeles: the flight before the start, the first hill's crest and
+    # the hills over the next one (tools/tg1_horizon.py).
+    foreach(check flyover crest hills)
+      add_test(NAME tg1_horizon_${check} COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg1_horizon.py
+        --bin $<TARGET_FILE:tg_headless> --rom ${TG_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs --check ${check})
+    endforeach()
   endif()
   if(Python3_FOUND AND CA65 AND LD65)
     add_test(NAME disasm_roundtrip COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_disasm.py
@@ -458,9 +527,59 @@ if(TG2_TEST_ROM)
   if(Python3_FOUND)
     add_test(NAME tg2_smooth_pace COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg2_smooth_pace.py
       --bin $<TARGET_FILE:tg_headless> --rom ${TG2_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2)
+    add_test(NAME tg2_wide_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg2_wide_views.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG2_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2)
+    # Camera smoothing: the rows above the game's top show sky, not the bottom of the maps.
+    add_test(NAME tg2_camera_top COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg2_camera_top.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG2_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2)
+    # A network race with one player's view alone, drawn like the 1-player race (each device's settings,
+    # at a high frame rate): the pass checked against 1-player races, every picture drawn, the race unchanged.
+    add_test(NAME tg2_solo_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg2_solo_view.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG2_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2)
+    add_test(NAME tg2_pause_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/pause_views.py --game 2
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG2_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear2)
   endif()
 endif()
 set(TG3_TEST_ROM "" CACHE FILEPATH "Your Top Gear 3000 (USA) ROM, for its tests")
+if(TG3_TEST_ROM)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    add_test(NAME tg3_pause_views COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/pause_views.py --game 3
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # One player's view alone in 4:3: no old picture every other frame (the sky's kept line state).
+    add_test(NAME tg3_solo_flicker COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_solo_flicker.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # A network race with player 2's view alone, at a high frame rate: the car stays whole between frames.
+    add_test(NAME tg3_solo_interp COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_solo_interp.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # A network race with one player's view alone, drawn like the 1-player race (each device's settings,
+    # at a high frame rate): tall trees whole, not cut at the old line between the halves; the race unchanged.
+    add_test(NAME tg3_solo_view COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_solo_view.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # One player, widescreen, at a high frame rate: each roadside object moves as one between frames.
+    add_test(NAME tg3_obj_split COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_obj_split.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # Widescreen, one player: the far trees of the old screen all show (more than 128 sprites).
+    add_test(NAME tg3_wide_objects COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_wide_objects.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # One player, widescreen, at a high frame rate: no piece of road edge in the grass, nor a dashed
+    # line across the horizon, in the pictures between.
+    add_test(NAME tg3_paced_jumps COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_paced_jumps.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # The attract demo for four after a race, in native mode: no palette filled from the road colours.
+    add_test(NAME tg3_demo_palette COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_demo_palette.py
+      --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    # Championships saved by 1.0.x and by the 1.1 test builds still race: the DSP-4's resume points
+    # in their states are mapped (state version 3), and one saved again (version 4) loads back.
+    # The saves are machine states, made from the game, so they stay out of git (.gitignore):
+    # without them in tests/inputs/topgear3000 the test is left out, as without the ROM.
+    if(EXISTS ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000/save_1_0.state AND
+       EXISTS ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000/save_teste18.state)
+      add_test(NAME tg3_old_saves COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/tg3_old_saves.py
+        --bin $<TARGET_FILE:tg_headless> --rom ${TG3_TEST_ROM} --inputs ${CMAKE_SOURCE_DIR}/tests/inputs/topgear3000)
+    endif()
+  endif()
+endif()
 # Top Gear 3000's DSP-4 chip is done in C (third_party/lakesnes/dsp4.c). Given a dump of the
 # chip's firmware, the tests run the chip from it instead, and should come out the same.
 set(TG3_TEST_DSP "" CACHE FILEPATH "Optional: the DSP-4 firmware (dsp4.bin, 8192 bytes), to run Top Gear 3000's tests on it")

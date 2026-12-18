@@ -51,12 +51,28 @@ void md_tg2_set_wide(MdTg2* g, int margin);
 // last line is the game's own: its projection runs again, on a copy of the machine, for the
 // lines it doesn't show. The game itself is not changed.
 void md_tg2_set_full_height(MdTg2* g, bool on);
+// A race for two with only this player's view (1 or 2; 0: both), drawn as that player's race
+// alone would be (the road's perspective, the horizon, the whole screen); inset: the other's
+// half of the screen for two, 256 x 104, in md_tg2_inset_pixels (NULL when there is none).
+void md_tg2_set_solo(MdTg2* g, int player, bool inset);
+const uint32_t* md_tg2_inset_pixels(const MdTg2* g);
+// For tests: what a line of the last picture drawn from the state shows of the road
+// (md_draw_line). False above the horizon, or with no such picture.
+bool md_tg2_draw_line(const MdTg2* g, int y, int* side, int* row);
+// For tests: sprite n of that picture (md_draw_sprite).
+bool md_tg2_draw_sprite(const MdTg2* g, int n, uint16_t w[4], bool* dash);
 // Smooth motion: a new picture of the race every frame instead of about 20 a second. For one
 // player the race is run by its routines in C and the picture (md_tg2_wide_pixels, wide or
 // not) is drawn from its state after each frame (md_draw.h): the race moves as the console's.
 // For two the 68000 runs twice as fast, and the game, which moves things by the time gone
 // by, builds its pictures sooner: that one is no longer the console's, frame by frame.
 void md_tg2_set_smooth(MdTg2* g, bool on);
+// A race for two with smooth motion at the console's pace: the original's code at the console's
+// speed (the race is the console's, to the frame), drawn from its state with pictures in between
+// (md_tg2_between), a frame behind the race. Off: the 68000 runs twice as fast and draws every
+// other frame itself, as before. It changes how the race runs: both devices of a network race
+// must have it alike.
+void md_tg2_set_two_paced(MdTg2* g, bool on);
 // With smooth motion, the race drawn `part` (0 to 1) of the way from the frame before the last
 // to the last, for displays faster than the game: then in md_tg2_wide_pixels. False, and
 // nothing changed, outside a race and in one for two.
@@ -64,6 +80,10 @@ bool md_tg2_between(MdTg2* g, double part);
 // The menu after a race's results came on since the last call (the championship's
 // checkpoint: a saved state from then carries the season on).
 bool md_tg2_checkpoint(MdTg2* g);
+// The title and its menus are on: no championship is under way.
+bool md_tg2_front_end(const MdTg2* g);
+// The next race of the championship, 0-63: four to a country.
+int md_tg2_course(const MdTg2* g);
 // How many frames of races have run (not the attract demo): changes while a race is on.
 uint32_t md_tg2_race_updates(const MdTg2* g);
 // Modern controls for player 1: how far the stick steers (1..255) and the accelerator and

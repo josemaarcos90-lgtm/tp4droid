@@ -6,6 +6,8 @@
 // "cover" sprites (tile $C0) over the part that's outside, since the SNES can't clip
 // sprites to a window.
 
+#include <string.h>
+
 #include "../port/port.h"
 
 #define DPB 0x0400u
@@ -29,6 +31,28 @@ static uint16_t g_ident;
 static int16_t g_ax;
 uint16_t tg2_sprite_ident;
 static uint8_t g_flags;
+// The 1-player view's pass (solo_view.c): the OAM entries the objects wrote, or hid, in it.
+uint8_t tg2_solo_drawn[0x2000];
+bool tg2_solo_marking;
+
+// The 1-player view of a 2-player race draws into the player's sprite buffer on a copy of
+// the state (solo_view.c): the marks it changes are put back afterwards.
+void tg2_sprite_keep(bool restore) {
+  static uint8_t mark[0x2000], stamp;
+  static int16_t grounds[0x2000], ax[0x2000], ay[0x2000];
+  static uint16_t idents[0x2000];
+  static uint8_t flags[0x2000];
+#define KEEP(a, b) if(restore) memcpy(a, b, sizeof(b)); else memcpy(b, a, sizeof(b))
+  KEEP(g_mark, mark);
+  KEEP(tg_port_obj_grounds, grounds);
+  KEEP(tg_port_obj_ax, ax);
+  KEEP(tg_port_obj_ay, ay);
+  KEEP(tg_port_obj_idents, idents);
+  KEEP(tg_port_obj_flags, flags);
+#undef KEEP
+  if(restore) g_stamp = stamp;
+  else stamp = g_stamp;
+}
 
 // The record's bank (the original's data bank while drawing).
 static uint8_t g_bank;
@@ -58,6 +82,7 @@ static void oam(uint16_t x, uint16_t px, uint16_t py, uint16_t tile, bool big) {
     tg_port_obj_ax[x & 0x1FFF] = g_ax;
     tg_port_obj_ay[x & 0x1FFF] = g_ground;
   }
+  if(tg2_solo_marking) tg2_solo_drawn[x & 0x1FFF] = 1;
   ram16_set(x, px);
   ram16_set((uint16_t) (x + 0x200), big ? (uint16_t) (px | 0x0200) : (uint16_t) (px & 0xFDFF));
   ram16_set((uint16_t) (x + 1), py);
@@ -207,9 +232,14 @@ void Tg2DrawSprite(TgRegs* r) {
     zs(0x36, (uint16_t) (0x0100 + tg_port_wide_margin));
   }
   // The screen row the object stands on: $0E is its height above the view's bottom line ($2E).
-  g_ground = (int16_t) (z(0x2E) + 1 - z(0x0E));
+  // Behind a hill ($3A: how high the road nearer than it reaches, above which it shows; the part
+  // below is covered), the object is seen over the crest: smoothed hills move it with the
+  // crest's line, not the hidden one it stands on.
+  int16_t seen = (int16_t) z(0x0E);
+  if(tg_port_smooth_hills && !split && (int16_t) z(0x3A) > seen) seen = (int16_t) z(0x3A);
+  g_ground = (int16_t) (z(0x2E) + 1 - seen);
   g_flags = (uint8_t) (((int16_t) z(0x0C) < 128 ? PPU_OBJ_LEFT_FLAG : 0) | (tg2_sprite_ghost ? PPU_OBJ_GHOST_FLAG : 0));
-  g_mark_on = g_road || ((tg_port_ghost || tg_port_interp) && tg2_sprite_road);
+  g_mark_on = g_road || ((tg_port_ghost || tg_port_interp || tg_port_solo_view || tg_port_smooth_hills) && tg2_sprite_road);
   g_ident = tg_port_interp ? tg2_sprite_ident : 0;
   g_ax = (int16_t) z(0x0C);
   draw_records(y, split);
@@ -308,7 +338,10 @@ void Tg2FinishOam(TgRegs* r) {
   if(!neg(stale) && stale != 0) {
     for(uint16_t x = end; stale; stale--, x = (uint16_t) (x + 4)) ram16_set(x, 0x5555);
   }
-  for(uint16_t n = left, x = end; n; n--, x = (uint16_t) (x + 4)) ram16_set((uint16_t) (x + 0x200), 0x0100);
+  for(uint16_t n = left, x = end; n; n--, x = (uint16_t) (x + 4)) {
+    if(tg2_solo_marking) tg2_solo_drawn[x & 0x1FFF] = 1;
+    ram16_set((uint16_t) (x + 0x200), 0x0100);
+  }
   uint16_t t = (uint16_t) (((uint16_t) (left - 0x80) << 2) + end);
   uint16_t base = (uint16_t) (t + 0x200);
   // The flags it returns with, which an interrupt can push: V from that adc #$0200, C clear
@@ -317,10 +350,13 @@ void Tg2FinishOam(TgRegs* r) {
   r->c = false;
   r->n = (r->db & 0x80) != 0;
   r->z = r->db == 0;
-  if(tg_port_wide_margin || tg_port_ghost || tg_port_interp) {
-    // The entries no object drew this frame (the HUD's, wherever their buffer) are not
-    // the road's.
-    for(uint16_t a = 0; a < 0x2000; a++) {
+  if(tg_port_wide_margin || tg_port_ghost || tg_port_interp || tg_port_solo_view || tg_port_smooth_hills) {
+    // The entries of this buffer (128 slots and their high copies) that no object drew this
+    // frame are the HUD's, not the road's. Only this one's: for two players each view has its
+    // own, finished one after the other, and without its marks the other view's cars were
+    // drawn as part of the HUD. (From Top Gear PC 2.3.0, as the sky in ppu_full.c's setView.)
+    for(uint16_t i = 0; i < 0x400; i++) {
+      uint16_t a = (uint16_t) ((t + i) & 0x1FFF);
       if(g_mark[a] != g_stamp) {
         tg_port_obj_grounds[a] = TG_NO_GROUND;
         tg_port_obj_flags[a] = 0;

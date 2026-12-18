@@ -21,6 +21,7 @@ bool tg_port_take_declined(void) {
 }
 static Snes* g_snes;
 static const uint8_t* g_rom;
+Snes* tg_port_snes(void) { return g_snes; }
 
 void tg_port_vram_write(uint16_t adr, const uint16_t* words, int count) {
   for(int i = 0; i < count; i++) g_snes->ppu->vram[(adr + i) & 0x7FFF] = words[i];
@@ -225,3 +226,8 @@ uint8_t tg_port_set_bank(uint8_t bank) {
 }
 
 void tg_port_quick_dma(uint8_t frames) { g_snes->dma->quick = frames; }
+
+bool tg_port_line_irq_passed(void) {
+  const Snes* s = g_snes;
+  return s->hIrqEnabled && s->vIrqEnabled && s->vPos == s->vTimer && s->hPos >= s->hTimer * 4;
+}

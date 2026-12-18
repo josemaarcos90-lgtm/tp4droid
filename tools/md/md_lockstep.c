@@ -2,11 +2,13 @@
 // each one did.
 //
 //   md_lockstep --rom <file> [--port off|verify|native] [--frames N]
-//               [--state start.state --input input.txt] [--check-unchanged] [--counts]
+//               [--state start.state --input input.txt] [--options] [--check-unchanged] [--counts]
 //
 // Without --state, the race script from the briefing (the first race from power-on, B held
 // from frame 3480). With --state and --input, an app's crash report: its saved machine and
-// player 1's buttons and analog levels by frame. --check-unchanged runs the same frames again
+// both players' buttons and analog levels by frame. --options: also its smooth motion and high
+// frame rate, as the app had them (with both, a race for two runs at the console's pace and is
+// drawn: md_tg2_set_two_paced; one player's then runs natively, unchecked). --check-unchanged runs the same frames again
 // with the port off and fails if the machine ends any different (verify mode must not change
 // the game). --counts: how many 68000 instructions still ran emulated per frame.
 // Exit status: 1 on any mismatch (or a changed game), 0 otherwise.
@@ -31,20 +33,35 @@ static uint16_t scriptAt(long frame) {
   return b;
 }
 
-// A crash report's input.txt: "frame player BUTTON+BUTTON+S12+T40..." with the app's names.
+// A crash report's input.txt: "frame player BUTTON+BUTTON+S12+T40..." with the app's names, for
+// both players, and "frame smooth on|off" and "frame highfps on|off" (the race for two's pace,
+// md_tg2_set_two_paced).
 enum { kMaxInput = 65536 };
 static long inputFrame[kMaxInput];
+static uint8_t inputPlayer[kMaxInput];
 static uint16_t inputButtons[kMaxInput];
 static int inputLevels[kMaxInput][3];  // steer, gas, brake (S, T, K)
 static int inputCount;
+static long optionFrame[1024];
+static uint8_t optionKind[1024], optionOn[1024];   // kind 0 smooth, 1 high frame rate
+static int optionCount;
+static bool useOptions;   // --options
 
 static void loadInput(const char* path) {
   FILE* f = fopen(path, "r");
   if(f == NULL) { perror(path); exit(2); }
   char line[256];
   while(fgets(line, sizeof line, f) && inputCount < kMaxInput) {
-    long fr; int player; char names[200];
-    if(sscanf(line, "%ld %d %199s", &fr, &player, names) != 3 || player != 1) continue;
+    long fr; int player; char names[200], word[16], value[16];
+    if(sscanf(line, "%ld %15s %15s", &fr, word, value) == 3 && (!strcmp(word, "smooth") || !strcmp(word, "highfps"))) {
+      if(optionCount < 1024) {
+        optionFrame[optionCount] = fr;
+        optionKind[optionCount] = !strcmp(word, "highfps");
+        optionOn[optionCount++] = !strcmp(value, "on");
+      }
+      continue;
+    }
+    if(sscanf(line, "%ld %d %199s", &fr, &player, names) != 3 || (player != 1 && player != 2)) continue;
     uint16_t m = 0;
     int lv[3] = {0, 0, 0};
     for(char* t = strtok(names, "+"); t; t = strtok(NULL, "+")) {
@@ -58,6 +75,7 @@ static void loadInput(const char* path) {
       else if(!strcmp(t, "A")) m |= MD_C; else if(!strcmp(t, "START")) m |= MD_START;
     }
     memcpy(inputLevels[inputCount], lv, sizeof lv);
+    inputPlayer[inputCount] = (uint8_t) player;
     inputFrame[inputCount] = fr;
     inputButtons[inputCount++] = m;
   }
@@ -121,10 +139,23 @@ static uint64_t run(const Run* r, MdPortMode mode, MdLockstep** lsOut) {
   for(long frame = 0; frame < r->frames; frame++) {
     uint16_t b;
     if(inputCount) {
+      uint16_t b2 = 0;
+      int lv[2][3] = {{0, 0, 0}, {0, 0, 0}};
       b = 0;
-      int lv[3] = {0, 0, 0};
-      for(int k = 0; k < inputCount && inputFrame[k] <= frame; k++) { b = inputButtons[k]; memcpy(lv, inputLevels[k], sizeof lv); }
-      md_tg2_set_analog(g, lv[0], lv[1], lv[2]);
+      for(int k = 0; k < inputCount && inputFrame[k] <= frame; k++) {
+        int p = inputPlayer[k] - 1;
+        if(p == 0) b = inputButtons[k]; else b2 = inputButtons[k];
+        memcpy(lv[p], inputLevels[k], sizeof lv[p]);
+      }
+      md_tg2_set_analog(g, lv[0][0], lv[0][1], lv[0][2]);
+      md_tg2_set_player_buttons(g, 2, b2);
+      md_tg2_set_player_analog(g, 2, lv[1][0], lv[1][1], lv[1][2]);
+      bool on[2] = {false, false};
+      for(int k = 0; k < optionCount && optionFrame[k] <= frame; k++) on[optionKind[k]] = optionOn[k];
+      if(useOptions) {
+        md_tg2_set_smooth(g, on[0]);
+        md_tg2_set_two_paced(g, on[0] && on[1]);
+      }
     } else {
       b = r->state ? 0 : scriptAt(frame);
     }
@@ -171,6 +202,7 @@ int main(int argc, char** argv) {
       const char* m = argv[++i];
       mode = !strcmp(m, "off") ? MD_PORT_OFF : !strcmp(m, "native") ? MD_PORT_NATIVE : MD_PORT_VERIFY;
     } else if(!strcmp(argv[i], "--check-unchanged")) checkUnchanged = true;
+    else if(!strcmp(argv[i], "--options")) useOptions = true;
     else if(!strcmp(argv[i], "--counts")) r.counts = true;
     else { fprintf(stderr, "bad argument %s\n", argv[i]); return 2; }
   }

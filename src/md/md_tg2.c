@@ -11,6 +11,7 @@
 #include "md_music.h"
 #include "md_port.h"
 #include "md_race.h"
+#include "port/port.h"
 
 // Where the Mega Drive Top Gear 2 (USA) keeps what this file looks at.
 enum {
@@ -39,7 +40,9 @@ enum {
   kRoadList = 0x231A,
   kRoadRows = 0x222A,      // RAM long: the table of the road's texture rows, by depth / 16
   kFullLines = 216,        // lines 8..223
+  kFrontEnd = 0x1E1E,        // return address of the title and its menus ($001E18 jsr $1E764)
   kAfterRaceMenu = 0x1E570,  // return address of the menu after a race ($01E56C bsr $1F618)
+  kStandings = 0x1E98,       // return address of a race's results and standings ($001E92 jsr $20A62)
   kPoints = 0x21A4,          // RAM: the drivers' championship points, a word every 6 bytes
   // The vertical interrupt ($004714) either sends a finished picture ($004768, then on to
   // the end at $004770) or, when none is ready, does the frame's other jobs from $004774:
@@ -81,11 +84,14 @@ struct MdTg2 {
   // its sprite list, and the ones of the list it last sent to the VDP, which are drawn.
   uint16_t extraNext[256][4], extraShown[256][4];
   int extraNextCount, extraShownCount;
+  int16_t groundNext[256], groundShown[256];   // the line each stands on (solo)
+  MdSolo solo;            // player 0: both views
   bool extraBuilding;     // the game has started a list since the last one was sent
   uint32_t lastLoopA0, lastLoopSp;  // the last loop seen (an interrupt can show it twice)
   int raceLeft;           // frames the wide picture stays on after the last loop was seen
   bool smooth;            // the 68000 twice as fast in a race (md_tg2_set_smooth)
   int raceFrames;         // frames since the race (raceLeft) came on
+  bool raced;             // a race has been finished since the title
   int afterRace;          // frames the menu after a race's results has been on
   bool raceLoop;          // the race's object loop ran this frame
   uint32_t raceUpdates;   // frames of races (md_tg2_race_updates)
@@ -93,13 +99,28 @@ struct MdTg2 {
   // Smooth motion for one player: the race run by its C routines (md_lockstep.h, native) and
   // drawn from the state after each frame (md_draw.h).
   bool drawn;             // this frame is run that way
+  // A race for two is run and drawn that way only with twoPaced (md_tg2_set_two_paced);
+  // the sprites only the wide picture shows, found while a picture of it is built (drawTwo).
+  bool twoPaced;
+  bool nativeRun;         // drawn and run by the C routines (one player); a race for two drawn
+                          // that way runs the original's code, at the console's speed
+  Md* twoState[2];        // ... the machine as the logic of a vertical interrupt left it (keepTwo),
+  unsigned long twoVint[2];  // ... by the interrupt's number, odd and even
+  unsigned long twoFed;   // ... the last one given to md_draw
+  int twoSince;           // ... frames since then
+  uint16_t twoExtra[256][4];
+  int16_t twoGround[256];
+  int twoExtraCount;
+  uint32_t twoLoopA0, twoLoopSp;
   MdLockstep* native;
   int since;              // a loaded state's md_lockstep_since, for the next frame
   MdDraw* draw;
   bool drawable;          // the race's picture can be drawn from the last frame's state
   bool undrawn;           // ... and hasn't been
   bool picture;           // widePixels has been drawn since the race came on
+  int twoSky[2];          // the lines of sky in each view of the last whole frame for two (drawTwo)
   bool checkpoint;        // a new checkpoint (md_tg2_checkpoint)
+  bool frontEnd;          // md_tg2_front_end
   double hsFixAt0, hsFixSlope;  // the game's plane B scroll less the copy's, by line (onLine)
   int seam[4];            // for tests: plane B's scroll on lines 206, 207 (the game's, as drawn)
                           // and 208 (ours, and as the copy has it); seamValid
@@ -181,6 +202,8 @@ void md_tg2_free(MdTg2* g) {
   free(g->fifo);
   free(g->widePixels);
   md_draw_free(g->draw);
+  free(g->twoState[0]);
+  free(g->twoState[1]);
   md_lockstep_destroy(g->native);
   md_free(g->shadow);
   free(g->shadowRom);
@@ -199,10 +222,13 @@ static void forget(MdTg2* g) {
   md_lockstep_reset(g->native);
   if(g->draw) md_draw_forget(g->draw);
   g->drawable = g->undrawn = false;
+  g->twoSince = 1000;
+  g->twoVint[0] = g->twoVint[1] = g->twoFed = (unsigned long) -1;   // (none from before)
 }
 
 void md_tg2_reset(MdTg2* g) {
   md_reset(g->md);
+  g->raced = false;
   g->picture = false;
   g->since = 0;
   forget(g);
@@ -239,12 +265,15 @@ static bool effectsDriverIn(const MdTg2* g) {
 // (the map markers, and the whole HUD while plane A draws a bridge) use tiles $000-$11F;
 // every other sprite, the car's overlay included, is placed with the world, and so are the
 // extra ones the observer finds (onStep).
+static bool soloOn(const MdTg2* g) { return g->solo.player != 0 && ramWord(g->md, kTwoPlayers) != 0; }
+
 static void applyWide(MdTg2* g) {
   Md* md = g->md;
   md->widePixels = g->widePixels;
   md->wide.margin = g->wideMargin;
   md->wide.two = ramWord(md, kTwoPlayers) != 0;
-  md->wide.width = !g->drawn && (g->wideMargin > 0 || g->fullHeight) ? 256 + 2 * g->wideMargin : 0;
+  md->wide.solo = g->solo.player ? &g->solo : NULL;
+  md->wide.width = !g->drawn && (g->wideMargin > 0 || g->fullHeight || soloOn(g)) ? 256 + 2 * g->wideMargin : 0;
   md->wide.full = g->fullHeight && !md->wide.two;
   md->wide.tall = g->fullHeight && md->wide.two;
   md->wide.hudTile1 = 0x11F;
@@ -273,8 +302,7 @@ static int halfTile(const Md* md, int row, int c0) {
   return first;
 }
 
-static void findFills(MdTg2* g) {
-  Md* md = g->md;
+static void findFillsIn(Md* md) {
   MdWide* w = &md->wide;
   w->fillRows = 0;
   if((md->vdp.reg[16] & 0x03) != 1) return;  // the race's planes are 64 cells across
@@ -293,18 +321,22 @@ static void findFills(MdTg2* g) {
 
 // At the entry of the object loop ($00B5D8): the sprites only the wide screen shows, from the
 // same state. The game's own loop then runs as always.
+static void findFills(MdTg2* g) { findFillsIn(g->md); }
+
 static void runRoad(MdTg2* g, Md* md);
 
 static void tg2Step(MdTg2* g, Md* md);
+static void keepTwo(MdTg2* g, Md* md);
 
 static void onStep(void* ctx, Md* md) {
   MdTg2* g = ctx;
   if(g->h32) tg2Step(g, md);
-  MdLockstep* port = g->drawn ? g->native : g->port;
+  MdLockstep* port = g->nativeRun ? g->native : g->port;
   if(port) md_lockstep_step(port, md);
 }
 
 static void tg2Step(MdTg2* g, Md* md) {
+  if(md->cpu.pc == 0x4970 && ((g->drawn && !g->nativeRun) || (!g->drawn && soloOn(g)))) { keepTwo(g, md); return; }
   // Smooth motion: a picture is ready every frame, so the other jobs would never run (the
   // HUD would stay still). They run after the picture, in the same interrupt.
   if(md->cpu.pc == kVintSent && md->overclock > 1) { md->cpu.pc = kVintJobs; return; }
@@ -334,10 +366,46 @@ static void tg2Step(MdTg2* g, Md* md) {
   g->extraBuilding = true;
   g->lastLoopA0 = md->cpu.a[0];
   g->lastLoopSp = md->cpu.a[7];
-  if(g->drawn || (g->wideMargin == 0 && !g->fullHeight)) return;   // no wide picture: no extras
-  g->extraNextCount += md_race_extraSprites(md, g->wideMargin, md->wide.tall ? MD_TALL_SKY2 : 0, md->wide.full ? 224 - 208 : 0,
+  bool solo = soloOn(g);
+  if(g->drawn || (g->wideMargin == 0 && !g->fullHeight && !solo)) return;   // no wide picture: no extras
+  g->extraNextCount += md_race_extraSprites(md, g->wideMargin, solo ? 96 : md->wide.tall ? MD_TALL_SKY2 : 0, md->wide.full ? 224 - 208 : 0,
                                             g->extraNext + g->extraNextCount,
+                                            solo ? g->groundNext + g->extraNextCount : NULL,
                                             256 - g->extraNextCount);
+}
+
+static uint32_t ramLong(const Md* md, uint32_t adr);
+
+// A race for two, run by the original's code (at the console's speed its logic often runs past
+// the frame's last line): its state is kept as the logic ($DB02, called from the vertical
+// interrupt) returns to $004970, if the interrupt came while the 68000 was waiting in the race's
+// loop or building one of its pictures (called from it at $0065EE, $006608 and $00663C): the
+// interrupted place or the call's return address is on the stack.
+static void keepTwo(MdTg2* g, Md* md) {
+  // Once an interrupt (an interrupt taken right there comes back to it).
+  int k = (int) (md->vintCount & 1);
+  if(g->twoState[k] != NULL && g->twoVint[k] == md->vintCount) return;
+  bool loop = false;
+  for(uint32_t a = md->cpu.a[7] & 0xFFFFFE; a >= 0xFF0000 && a < 0xFFFFFC && !loop; a += 2) {
+    uint32_t v = ramLong(md, a & 0xFFFF);
+    loop = v >= kRaceLoop && v < kRaceLoopEnd;   // a return address, or where it was waiting
+  }
+  if(!loop) return;
+  if(g->twoState[k] == NULL && (g->twoState[k] = malloc(sizeof(Md))) == NULL) return;
+  memcpy(g->twoState[k], md, sizeof(Md));
+  g->twoVint[k] = md->vintCount;
+}
+
+// At the end of a frame: the logic of this frame's interrupt may still be running (it often ends
+// in the next frame), the one before's is done. Its state goes to md_draw: the pictures are one
+// frame behind the race, but come every frame.
+static void feedTwo(MdTg2* g, const Md* md) {
+  unsigned long want = md->vintCount - 1;
+  int k = (int) (want & 1);
+  if(g->twoState[k] == NULL || g->twoVint[k] != want || g->twoFed == want) return;
+  md_draw_keep(g->draw, g->twoState[k]);
+  g->twoFed = want;
+  g->twoSince = 0;
 }
 
 static uint32_t ramLong(const Md* md, uint32_t adr) {
@@ -588,6 +656,7 @@ static void onDma(void* ctx, Md* md, uint32_t src, uint32_t len, uint16_t dest, 
   uint16_t sat = (uint16_t) ((md->vdp.reg[5] & 0x7F) << 9);
   if(dest == sat && g->extraBuilding) {
     memcpy(g->extraShown, g->extraNext, sizeof(g->extraNext[0]) * (size_t) g->extraNextCount);
+    memcpy(g->groundShown, g->groundNext, sizeof(g->groundNext[0]) * (size_t) g->extraNextCount);
     g->extraShownCount = g->extraNextCount;
     g->extraBuilding = false;
   }
@@ -640,8 +709,15 @@ bool md_tg2_checkpoint(MdTg2* g) {
   return c;
 }
 
+bool md_tg2_front_end(const MdTg2* g) { return g != NULL && g->frontEnd; }
+int md_tg2_course(const MdTg2* g) { return g ? ramWord(g->md, kRaceIndex) & 63 : 0; }
+
 void md_tg2_set_smooth(MdTg2* g, bool on) {
   if(g != NULL) g->smooth = on;
+}
+
+void md_tg2_set_two_paced(MdTg2* g, bool on) {
+  if(g != NULL) g->twoPaced = on;
 }
 
 void md_tg2_set_full_height(MdTg2* g, bool on) {
@@ -650,6 +726,28 @@ void md_tg2_set_full_height(MdTg2* g, bool on) {
   g->picture = g->undrawn = g->drawable;
   g->road[0].valid = g->road[1].valid = false;
   applyWide(g);
+}
+
+void md_tg2_set_solo(MdTg2* g, int player, bool inset) {
+  if(g == NULL) return;
+  g->solo.player = player == 1 || player == 2 ? player : 0;
+  g->solo.inset = inset;
+  g->solo.insetShown = false;
+  g->extraShownCount = 0;      // listed for the other kind of picture
+  g->extraBuilding = false;
+  applyWide(g);
+}
+
+bool md_tg2_draw_line(const MdTg2* g, int y, int* side, int* row) {
+  return g != NULL && g->draw != NULL && md_draw_line(g->draw, y, side, row);
+}
+
+bool md_tg2_draw_sprite(const MdTg2* g, int n, uint16_t w[4], bool* dash) {
+  return g != NULL && g->draw != NULL && md_draw_sprite(g->draw, n, w, dash);
+}
+
+const uint32_t* md_tg2_inset_pixels(const MdTg2* g) {
+  return g != NULL && soloOn(g) && g->md->wide.race && g->solo.insetShown ? g->solo.insetPixels : NULL;
 }
 
 bool md_tg2_seam(MdTg2* g, int values[4]) {
@@ -672,8 +770,176 @@ bool md_tg2_full_line(const MdTg2* g, int line, uint16_t values[4]) {
   return false;
 }
 
+// A race for two drawn from its state (twoPaced). md_draw mixes the state into its copy of the
+// machine; the copy builds the picture with the race frame's C routines (player 2's roadside
+// is the original's, run on the copy), sends it as the vertical interrupt does, and then shows
+// its 224 lines as the console does: each drawn as the game's own wide picture is
+// (md_renderWide), and after each the game's line interrupt (its code in RAM at $FFF9FE) run on
+// the copy's 68000, which changes the scrolls, a colour and the list for the lower view. The
+// sprites only the wide picture shows are listed at each view's object loop, as onStep does.
+static MdTg2* building;
+
+static void watchTwo(Md* md) {
+  MdTg2* g = building;
+  if(g == NULL || md->cpu.pc != 0x00B5D8u) return;
+  if(md->cpu.a[0] == g->twoLoopA0 && md->cpu.a[7] == g->twoLoopSp) return;
+  g->twoLoopA0 = md->cpu.a[0];
+  g->twoLoopSp = md->cpu.a[7];
+  bool solo = soloOn(g);
+  if(g->wideMargin == 0 && !g->fullHeight && !solo) return;
+  g->twoExtraCount += md_race_extraSprites(md, g->wideMargin, solo ? 96 : g->fullHeight ? MD_TALL_SKY2 : 0, 0,
+                                           g->twoExtra + g->twoExtraCount, solo ? g->twoGround + g->twoExtraCount : NULL,
+                                           256 - g->twoExtraCount);
+}
+
+static uint32_t copyVar32(const Md* md, int32_t off) { return ramLong(md, (uint32_t) (0x8408 + off) & 0xFFFF); }
+
+// The line interrupt, on the copy: the 68000 takes it as level 4 and runs until its rte.
+static void lineInterrupt(Md* md) {
+  uint32_t pc = md->cpu.pc, sp = md->cpu.a[7];
+  uint16_t sr = md->cpu.sr;
+  if(!(sr & 0x2000)) return;   // (the race runs in supervisor mode)
+  md->cpu.a[7] = sp - 6;
+  md_write16(md, sp - 6, sr);
+  md_write32(md, sp - 4, pc);
+  md->cpu.sr = (uint16_t) ((sr & ~0x0700) | 0x2400);
+  md->cpu.pc = 0xFFF9FE;
+  for(int i = 0; i < 64 && !(md->cpu.pc == pc && md->cpu.a[7] == sp); i++) {
+    md->cpu.irqLine = 0;
+    m68k_step(&md->cpu);
+  }
+  md->cpu.pc = pc;
+  md->cpu.a[7] = sp;
+  md->cpu.sr = sr;
+}
+
+// The rows of plane A with the dashboards and the cars (0 to 10, both halves) and their tiles, as
+// the console last uploaded them: the copy's upload sends a car's rows (from $FF88C6) and tiles
+// only for the car its race frame built, the other car's rows staying the console's over
+// tiles of another picture: a crashing car in pieces, a car's pose stuck for a moment. The
+// cars and dashboards change at the console's pace, as in the original.
+static void consoleCars(Md* c, const MdVdp* k) {
+  if(k == NULL) return;
+  MdVdp* v = &c->vdp;
+  uint32_t to = (uint32_t) (v->reg[2] & 0x38) << 10, from = (uint32_t) (k->reg[2] & 0x38) << 10;
+  for(uint32_t i = 0; i < 11 * 64; i++) {
+    uint32_t a = (to + 2 * i) & 0xFFFF, b = (from + 2 * i) & 0xFFFF;
+    v->vram[a] = k->vram[b];
+    v->vram[a + 1] = k->vram[b + 1];
+    uint32_t tile = (uint32_t) ((k->vram[b] << 8 | k->vram[b + 1]) & 0x7FF) * 32;
+    memcpy(v->vram + tile, k->vram + tile, 32);
+  }
+}
+
+static bool drawTwo(MdTg2* g, double part, int sky[2]) {
+  Md* c = md_draw_mixed(g->draw, part);
+  if(c == NULL) return false;
+  MdWide w = g->md->wide;
+  w.race = true;
+  w.margin = g->wideMargin;
+  w.width = 256 + 2 * g->wideMargin;
+  w.two = true;
+  w.full = false;
+  w.tall = g->fullHeight;
+  w.solo = g->solo.player ? &g->solo : NULL;
+  w.hudTile1 = 0x11F;
+  w.hudLine1 = 112;
+  // The picture.
+  g->twoExtraCount = 0;
+  g->twoLoopA0 = g->twoLoopSp = 0xFFFFFFFF;
+  building = g;
+  md_port_watch = watchTwo;
+  md_port_view = (MdPortView) {.smooth = true};
+  md_port_raceFrame(c);
+  md_port_view = (MdPortView) {0};
+  md_port_watch = NULL;
+  building = NULL;
+  // Sent, as $4714 does with a picture ready, and the frame's line scroll set up.
+  c->vdp.reg[1] |= 0x10;
+  c->cpu.a[6] = 0xC00000;
+  md_port_upload(c);
+  consoleCars(c, md_draw_kept_vdp(g->draw));
+  c->ram[(0x8408 - 0x5FE4) & 0xFFFF] = 0;
+  uint32_t a5 = copyVar32(c, -0x60EA);
+  uint32_t a4 = a5 + copyVar32(c, -0x60E4);
+  c->ram[0x01E6] = (uint8_t) (a4 >> 24);
+  c->ram[0x01E7] = (uint8_t) (a4 >> 16);
+  c->ram[0x01E8] = (uint8_t) (a4 >> 8);
+  c->ram[0x01E9] = (uint8_t) a4;
+  c->cpu.a[5] = a5;
+  md_write16(c, 0xC00004, 0x8A00);
+  md_write16(c, 0xC00004, 0x8014);
+  md_write16(c, 0xC00004, 0x8164);
+  md_write16(c, 0xC00004, 0x4000);
+  md_write16(c, 0xC00004, 0x0010);
+  md_write16(c, 0xFFF9FE, 0x2C9D);   // the line interrupt from its start (the last one left it so)
+  c->wide = w;
+  findFillsIn(c);
+  c->wide.extras = (const uint16_t (*)[4]) g->twoExtra;
+  c->wide.extraCount = g->twoExtraCount;
+  c->wide.extraGround = g->twoGround;
+  int counter = c->vdp.reg[10];
+  for(int line = 0; line < 224; line++) {
+    c->vdp.line = line;
+    c->vdp.vblank = false;
+    c->wide.line[line].set = false;
+    md_renderWide(&c->vdp, line, g->widePixels, &c->wide);
+    if(md_rowB(&c->vdp, line) >= 432) {
+      if(line >= MD_VIEW1_TOP && line < MD_VIEW1_END) sky[0]++;
+      if(line >= MD_VIEW2_TOP && line < MD_VIEW2_END) sky[1]++;
+    }
+    if(--counter < 0) {
+      counter = c->vdp.reg[10];
+      lineInterrupt(c);
+    }
+  }
+  return true;
+}
+
+// A race for two's picture in between (drawTwo).
+static bool betweenTwo(MdTg2* g, double part) {
+  int sky[2] = {0, 0};
+  if(!drawTwo(g, part, sky)) return false;
+  if(part >= 1) {
+    g->twoSky[0] = sky[0];
+    g->twoSky[1] = sky[1];
+  } else if((sky[0] > 0) != (g->twoSky[0] > 0) || (sky[1] > 0) != (g->twoSky[1] > 0)) {
+    // Over a crest the game shows the sky and the scenery only while the horizon is a dozen
+    // lines into the view, and on the way the cars' places in between turn them off and on
+    // again, a flicker each picture at 120 fps. The picture in between keeps the last
+    // frame's: it is that frame again, the new one coming at its time.
+    sky[0] = sky[1] = 0;
+    if(!drawTwo(g, 0, sky)) return false;
+  }
+  return true;
+}
+
+// The view of one player in a race for two (md_tg2_set_solo): the state drawn as that player's
+// race alone, as one player sees it (the horizon, the road's perspective, the objects' size and
+// place, the whole screen), not the half of the screen for two made bigger. Only the picture.
+static bool drawSolo(MdTg2* g, double part) {
+  MdDrawView view = {.margin = g->wideMargin, .full = g->fullHeight};
+  if(!md_draw_between_solo(g->draw, part, view, g->solo.player)) return false;
+  md_draw_render(g->draw, g->widePixels);
+  return true;
+}
+
 bool md_tg2_between(MdTg2* g, double part) {
   if(g == NULL || !g->drawable) return false;
+  if(soloOn(g)) {
+    // The rival's window comes from the race for two's picture, the view from the state drawn
+    // as the player's race alone.
+    if((g->solo.inset && !betweenTwo(g, part)) || !drawSolo(g, part)) return false;
+    g->undrawn = false;
+    g->picture = true;
+    return true;
+  }
+  if(ramWord(g->md, kTwoPlayers) != 0) {
+    if(!betweenTwo(g, part)) return false;
+    g->undrawn = false;
+    g->picture = true;
+    return true;
+  }
   MdDrawView view = {.margin = g->wideMargin, .full = g->fullHeight};
   if(!md_draw_between(g->draw, part, view)) return false;
   md_draw_render(g->draw, g->widePixels);
@@ -684,7 +950,7 @@ bool md_tg2_between(MdTg2* g, double part) {
 
 const uint32_t* md_tg2_wide_pixels(MdTg2* g, int* width) {
   if(g && g->undrawn) md_tg2_between(g, 1);
-  if(g == NULL || (g->wideMargin <= 0 && !g->fullHeight && !(g->drawn && g->picture))) {
+  if(g == NULL || (g->wideMargin <= 0 && !g->fullHeight && !soloOn(g) && !(g->drawn && g->picture))) {
     if(width) *width = 0;
     return NULL;
   }
@@ -714,7 +980,7 @@ static void pullAudio(MdTg2* g) {
 // Whether this frame is run in C and drawn from its state: smooth motion, one player, on the
 // race's kind of screen (its setup and some menus share it: nothing is drawn there).
 static bool runsDrawn(MdTg2* g, bool h32) {
-  if(!g->smooth || !h32 || ramWord(g->md, kTwoPlayers) != 0) return false;
+  if(!g->smooth || !h32 || (ramWord(g->md, kTwoPlayers) != 0 && !g->twoPaced)) return false;
   if(g->native == NULL) g->native = md_lockstep_create(MD_PORT_NATIVE);
   if(g->draw == NULL) g->draw = md_draw_create(g->rom, g->romSize);
   return g->native != NULL && g->draw != NULL;
@@ -725,10 +991,12 @@ static bool runsDrawn(MdTg2* g, bool h32) {
 static void keepDrawn(MdTg2* g) {
   Md* md = g->md;
   bool screen = (md->vdp.reg[12] & 0x01) == 0 && (md->vdp.reg[1] & 0x40) != 0;
-  g->drawable = screen && md->cpu.pc >= kRaceLoop && md->cpu.pc < kRaceLoopEnd;
+  if(!g->nativeRun) feedTwo(g, md);
+  // (A race for two: a frame that kept no state shows the last picture again.)
+  g->drawable = screen && (g->nativeRun ? md->cpu.pc >= kRaceLoop && md->cpu.pc < kRaceLoopEnd : g->twoSince <= 2);
   g->undrawn = g->drawable;
   if(g->drawable) {
-    md_draw_keep(g->draw, md);
+    if(g->nativeRun) md_draw_keep(g->draw, md);
     g->raceLeft = 30;
     g->raceLoop = ramWord(md, kPaused) == 0;
   } else {
@@ -742,19 +1010,39 @@ static void keepDrawn(MdTg2* g) {
   md->wide.race = g->drawable || (g->picture && g->raceLeft > 0);
 }
 
+// A race for two at the game's own pace (no in-between pictures) with one player's view: the
+// game's picture is drawn again from its state as that player's race alone (drawSolo), the rival's
+// window staying the game's. The state is the one the logic of the frame before left (keepTwo,
+// feedTwo); with none (not racing) the game's picture stays.
+static void soloFrame(MdTg2* g) {
+  if(!soloOn(g) || !g->picture || !g->md->wide.race || !g->h32) {
+    if(g->draw) md_draw_forget(g->draw);
+    return;
+  }
+  if(g->draw == NULL && (g->draw = md_draw_create(g->rom, g->romSize)) == NULL) return;
+  unsigned long fed = g->twoFed;
+  feedTwo(g, g->md);
+  if(g->twoFed != fed || g->twoSince <= 2) drawSolo(g, 1);
+}
+
 void md_tg2_run_frame(MdTg2* g) {
   Md* md = g->md;
   applyLanguage(g);
   bool drawn = runsDrawn(g, (md->vdp.reg[12] & 0x01) == 0);
-  if(drawn != g->drawn) forget(g);
+  // A race for two drawn from its state runs the original's code at the console's speed: its
+  // pictures come when the console's would (every fifth frame or sixth, by how long the 68000
+  // takes), so the race is the console's to the frame.
+  bool nativeRun = drawn && ramWord(md, kTwoPlayers) == 0;
+  if(drawn != g->drawn || nativeRun != g->nativeRun) forget(g);
   g->drawn = drawn;
-  if(drawn && g->since > 0) md_lockstep_set_since(g->native, md, g->since - 1);
+  g->nativeRun = nativeRun;
+  if(nativeRun && g->since > 0) md_lockstep_set_since(g->native, md, g->since - 1);
   g->since = 0;
   applyWide(g);
   // The game runs as it is, wide or not. The race (its object loop, in H32) turns the wide
   // picture on; it stays on through a pause and goes when the screen goes back to H40.
   bool h32 = (md->vdp.reg[12] & 0x01) == 0;
-  bool enhanced = g->wideMargin > 0 || g->fullHeight || g->smooth;
+  bool enhanced = g->wideMargin > 0 || g->fullHeight || g->smooth || soloOn(g);
   if(!h32 || !enhanced) g->raceLeft = 0;
   else if(g->raceLeft > 0 && ramWord(md, kPaused) == 0) g->raceLeft--;
   // Smooth motion: in a race the 68000 runs twice as fast. The game moves everything by the
@@ -767,15 +1055,17 @@ void md_tg2_run_frame(MdTg2* g) {
   // drawn from what they leave: the race stays the console's.)
   md->overclock = g->smooth && !drawn && g->raceFrames > 60 ? 2 : 1;
   // (A race for two with neither keeps the game's own picture.)
-  md->wide.race = g->raceLeft > 0 && !drawn && (g->wideMargin > 0 || g->fullHeight || !md->wide.two);
+  md->wide.race = g->raceLeft > 0 && !drawn && (g->wideMargin > 0 || g->fullHeight || soloOn(g) || !md->wide.two);
   md->wide.extras = (const uint16_t (*)[4]) g->extraShown;
   md->wide.extraCount = g->extraShownCount;
+  md->wide.extraGround = g->groundShown;
   // (Always in H32: the race's object loop says when a race is on, for the app's aids.)
   g->h32 = h32;
   md->stepHook = h32 || g->port ? onStep : NULL;
-  bool inC = drawn || (g->port && md_lockstep_mode(g->port) == MD_PORT_NATIVE);
+  bool inC = nativeRun || (g->port && md_lockstep_mode(g->port) == MD_PORT_NATIVE);
   md_port_pad = inC ? g->pad : NULL;
   g->raceLoop = false;
+  if(g->twoSince < 1000) g->twoSince++;
   md->lineHook = onLine;
   md->lineCtx = g;
   md->stepCtx = g;
@@ -785,21 +1075,32 @@ void md_tg2_run_frame(MdTg2* g) {
   md->stepHook = NULL;
   md_port_pad = NULL;
   if(drawn) keepDrawn(g);
-  else g->picture = md->wide.race && (g->wideMargin > 0 || g->fullHeight);
+  else g->picture = md->wide.race && (g->wideMargin > 0 || g->fullHeight || soloOn(g));
+  if(!drawn) soloFrame(g);
   // A frame of a race (the attract demo's too: nothing found yet tells them apart).
   if(g->raceLoop) g->raceUpdates++;
   // The championship's checkpoint: the menu after a race's results and standings is on
   // (called at $01E56C, after $02147E's results; its return address is on the stack).
   bool after = false;
-  for(uint32_t a = md->cpu.a[7] & 0xFFFFFE; a >= 0xFF0000 && a < 0xFFFFFC && !after; a += 2)
-    after = ramLong(md, a & 0xFFFF) == kAfterRaceMenu;
+  g->frontEnd = false;
+  for(uint32_t a = md->cpu.a[7] & 0xFFFFFE; a >= 0xFF0000 && a < 0xFFFFFC && !after; a += 2) {
+    uint32_t v = ramLong(md, a & 0xFFFF);
+    after = v == kAfterRaceMenu;
+    if(v == kFrontEnd) g->frontEnd = true;
+    if(v == kStandings) g->raced = true;
+  }
   // The same menu opens a new season: only once some driver has points (20 words, 6 bytes
   // apart, at $FF21A4).
   bool points = false;
   for(int k = 0; k < 20 && !points; k++) points = ramWord(md, kPoints + 6 * k) != 0;
+  // The game clears the points when a country is over, so the menu before the next one's first
+  // race has none either: there, a race finished since the title tells. (Not race 0: a season
+  // that is over starts again from it.)
+  if(g->frontEnd) g->raced = false;
+  bool nextCountry = g->raced && ramWord(md, kRaceIndex) != 0;
   // Half a second in: the button that closed the standings is let go by then.
   g->afterRace = after ? g->afterRace + 1 : 0;
-  if(g->afterRace == 30 && points) g->checkpoint = true;
+  if(g->afterRace == 30 && (points || nextCountry)) g->checkpoint = true;
   if(md->wide.race && !drawn) findFills(g);
   pullAudio(g);
   int song = 0;
@@ -869,35 +1170,72 @@ int md_tg2_extra_song(const MdTg2* g) {
 
 // A state: the machine, then the extra music, then the song, then (smooth motion) how long ago
 // the race's last picture was begun.
+//
+// The players' championships are such files, and an update must go on reading them: a file has
+// the machine as Md was in 1.0.0, whatever is added to Md since. What was added in the middle
+// (MdWide's extraGround and solo, links that mean nothing in a file) is left out. If one of
+// these asserts fails, the new field changed the file: leave it out here too, or put it at the
+// end of Md and have md_load_state take the shorter file. tests/md/md_save_test.c.
+#define CUT_AT offsetof(Md, wide.extraGround)
+#define CUT (offsetof(Md, wide.line) - CUT_AT)
+#define FILE_MD (sizeof(Md) - CUT)
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(CUT == 16 && FILE_MD == 147424, "the saved championships' format");
+_Static_assert(CUT_AT == offsetof(Md, wide.extraCount) + 8, "the saved championships' format");
+#endif
+
 int md_tg2_save_state(const MdTg2* g, uint8_t* data) {
-  int a = md_save_state(g->md, NULL), b = md_music_save(g->extra, NULL);
+  int b = md_music_save(g->extra, NULL);
   if(data) {
-    md_save_state(g->md, data);
-    md_music_save(g->extra, data + a);
-    memcpy(data + a + b, &g->song, sizeof g->song);
-    int since = md_lockstep_since(g->drawn ? g->native : NULL, g->md);
-    memcpy(data + a + b + sizeof g->song, &since, sizeof since);
+    const uint8_t* md = (const uint8_t*) g->md;
+    memcpy(data, md, CUT_AT);
+    memcpy(data + CUT_AT, md + CUT_AT + CUT, FILE_MD - CUT_AT);
+    md_music_save(g->extra, data + FILE_MD);
+    memcpy(data + FILE_MD + b, &g->song, sizeof g->song);
+    int since = md_lockstep_since(g->nativeRun ? g->native : NULL, g->md);
+    memcpy(data + FILE_MD + b + sizeof g->song, &since, sizeof since);
   }
-  return a + b + (int) (sizeof g->song + sizeof(int));
+  return (int) FILE_MD + b + (int) (sizeof g->song + sizeof(int));
 }
 
 bool md_tg2_load_state(MdTg2* g, const uint8_t* data, int size) {
-  int a = md_save_state(g->md, NULL), b = md_music_save(g->extra, NULL);
-  // A state from before the machine's overclock is that much shorter (md_load_state).
-  int older = (int) (sizeof(Md) - offsetof(Md, overclock));
-  // ... and one from before the line's fraction and the refresh, shorter by those.
-  int noRefresh = (int) (sizeof(Md) - offsetof(Md, lineFrac));
-  int since = md_port_pace;
-  if(size == a + b + (int) (sizeof g->song + sizeof since)) {
+  int b = md_music_save(g->extra, NULL), rest = b + (int) sizeof g->song;
+  int since = md_port_pace, a = (int) FILE_MD;
+  // The test versions of 1.1.0 had the two links in the file, before the three flags.
+  enum { TEST_LINKS = 24 };
+  bool test = size == a + TEST_LINKS + rest + (int) sizeof since;
+  if(test || size == a + rest + (int) sizeof since) {
     size -= (int) sizeof since;
     memcpy(&since, data + size, sizeof since);
   }
-  // ... and all those, from before the last picture's time.
-  if(size == a - older + b + (int) sizeof g->song) a -= older;
-  else if(size == a - noRefresh + b + (int) sizeof g->song) a -= noRefresh;
-  else if(size != a + b + (int) sizeof g->song) return false;
-  if(!md_load_state(g->md, data, a) || !md_music_load(g->extra, data + a, b)) return false;
+  if(test) a += TEST_LINKS;
+  // From before the last picture's time: without it, and perhaps also from before the machine's
+  // overclock, or the line's fraction and the refresh (md_load_state).
+  else if(size == a - (int) (sizeof(Md) - offsetof(Md, overclock)) + rest) a = size - rest;
+  else if(size == a - (int) (sizeof(Md) - offsetof(Md, lineFrac)) + rest) a = size - rest;
+  if(size != a + rest) return false;
+  uint8_t* md = calloc(1, sizeof(Md));
+  if(md == NULL) return false;
+  int len = a + (int) CUT;
+  if(test) {
+    size_t flags = offsetof(Md, wide.full), line = offsetof(Md, wide.line);
+    memcpy(md, data, flags);
+    memcpy(md + flags, data + flags + 20, 4);
+    memcpy(md + line, data + flags + 28, sizeof(Md) - line);
+    len = (int) sizeof(Md);
+  } else {
+    memcpy(md, data, CUT_AT);
+    memcpy(md + CUT_AT + CUT, data + CUT_AT, (size_t) a - CUT_AT);
+  }
+  bool ok = md_load_state(g->md, md, len) && md_music_load(g->extra, data + a, b);
+  free(md);
+  if(!ok) return false;
   memcpy(&g->song, data + a + b, sizeof g->song);
+  // The saved links are another run's.
+  g->md->wide.extras = NULL;
+  g->md->wide.extraCount = 0;
+  g->md->wide.extraGround = NULL;
+  g->md->wide.solo = g->solo.player ? &g->solo : NULL;
   g->fifoLen = 0;
   g->pos = 0;
   g->extraShownCount = 0;
@@ -905,6 +1243,8 @@ bool md_tg2_load_state(MdTg2* g, const uint8_t* data, int size) {
   g->road[0].valid = g->road[1].valid = false;
   forget(g);
   g->since = since + 1;   // 0: none
+  g->raced = false;
+  g->afterRace = 0;
   findFills(g);
   return true;
 }

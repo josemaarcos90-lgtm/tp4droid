@@ -9,6 +9,7 @@
 // The lists are built last line first: every routine here pushes below the list's start.
 
 #include <stddef.h>
+#include <string.h>
 
 #include "../port/port.h"
 
@@ -34,9 +35,45 @@ uint16_t tg_port_win_key[0x20000];
 static uint16_t g_marks[4][MARKS];
 static int g_markCount[4], g_build;
 
+// The 1-player view of a 2-player race builds its lists on a copy of the state (solo_view.c):
+// what it changes here is put back afterwards.
+#define JOURNAL 4096
+static bool g_journal;
+static int g_journalCount;
+static struct { uint16_t adr, key; int16_t wide; } g_journalEntry[JOURNAL];
+static uint16_t g_keptMarks[4][MARKS];
+static int g_keptCount[4], g_keptBuild;
+static void set_key(uint16_t adr, uint16_t key) {
+  if(g_journal && g_journalCount < JOURNAL) {
+    g_journalEntry[g_journalCount].adr = adr;
+    g_journalEntry[g_journalCount].key = tg_port_win_key[adr];
+    g_journalEntry[g_journalCount++].wide = tg_port_win_wide[adr];
+  }
+  tg_port_win_key[adr] = key;
+}
+void tg2_win_keep(bool restore) {
+  if(!restore) {
+    memcpy(g_keptMarks, g_marks, sizeof(g_marks));
+    memcpy(g_keptCount, g_markCount, sizeof(g_markCount));
+    g_keptBuild = g_build;
+    g_journalCount = 0;
+    g_journal = true;
+    return;
+  }
+  while(g_journalCount > 0) {
+    g_journalCount--;
+    tg_port_win_key[g_journalEntry[g_journalCount].adr] = g_journalEntry[g_journalCount].key;
+    tg_port_win_wide[g_journalEntry[g_journalCount].adr] = g_journalEntry[g_journalCount].wide;
+  }
+  memcpy(g_marks, g_keptMarks, sizeof(g_marks));
+  memcpy(g_markCount, g_keptCount, sizeof(g_markCount));
+  g_build = g_keptBuild;
+  g_journal = false;
+}
+
 static void forget_old_marks(void) {
   g_build = (g_build + 1) & 3;
-  for(int i = 0; i < g_markCount[g_build]; i++) tg_port_win_key[g_marks[g_build][i]] = 0;
+  for(int i = 0; i < g_markCount[g_build]; i++) set_key(g_marks[g_build][i], 0);
   g_markCount[g_build] = 0;
 }
 
@@ -44,8 +81,8 @@ static void forget_old_marks(void) {
 static void mark(uint16_t adr, int16_t wide) {
   if(g_markCount[g_build] == MARKS) return;
   g_marks[g_build][g_markCount[g_build]++] = adr;
+  set_key(adr, (uint16_t) (0x100 | g_ram[adr]));
   tg_port_win_wide[adr] = wide;
-  tg_port_win_key[adr] = (uint16_t) (0x100 | g_ram[adr]);
 }
 
 // An edge pair for the lines above: two words pushed below $9C. With widescreen on, wf
@@ -55,7 +92,7 @@ static void pair_wide(uint16_t first, uint16_t second, const int16_t* wf, const 
   x = (uint16_t) (x - 2);
   ws(x, first);
   if(tg_port_wide_margin) {
-    tg_port_win_key[x] = tg_port_win_key[(uint16_t) (x + 1)] = 0;
+    set_key(x, 0), set_key((uint16_t) (x + 1), 0);
     if(wf) {
       mark(x, wf[0]);
       mark((uint16_t) (x + 1), wf[1]);
@@ -64,7 +101,7 @@ static void pair_wide(uint16_t first, uint16_t second, const int16_t* wf, const 
   x = (uint16_t) (x - 2);
   ws(x, second);
   if(tg_port_wide_margin) {
-    tg_port_win_key[x] = tg_port_win_key[(uint16_t) (x + 1)] = 0;
+    set_key(x, 0), set_key((uint16_t) (x + 1), 0);
     if(wsec) {
       mark(x, wsec[0]);
       mark((uint16_t) (x + 1), wsec[1]);

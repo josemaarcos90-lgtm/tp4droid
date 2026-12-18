@@ -1308,6 +1308,7 @@ void GameInit(TgRegs* r) {
     tg_bus_write8(0x210E, 0);
     tg_bus_write8(0x210E, 0);
   } else if(entry == 0 || MenuAfterRace(r) == 1) {
+    tg_port_checkpoint_fresh = true;
     MenuFromTitle(r);
   } else {
     // Enhancement: a championship's checkpoint, after each race's results (the main
@@ -1319,4 +1320,4 @@ void GameInit(TgRegs* r) {
 }
 
 uint8_t tg_port_checkpoint[TG_CHECKPOINT_MAX];
-bool tg_port_checkpoint_new, tg_port_checkpoint_over, tg_port_resume;
+bool tg_port_checkpoint_new, tg_port_checkpoint_over, tg_port_checkpoint_fresh, tg_port_resume, tg_port_raced;

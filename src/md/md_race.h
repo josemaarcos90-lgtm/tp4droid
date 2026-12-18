@@ -18,6 +18,8 @@ void md_race_objectLoop(Md* md, int margin);
 // taller above (each view, in a race for two) and `bottom` lines below, but doesn't add on the original screen. Each is four words as in the sprite table (y + 128, size with link
 // 0, tile, x + 128 in the original screen's coordinates). Returns how many were stored, at
 // most `max`.
-int md_race_extraSprites(const Md* md, int margin, int top, int bottom, uint16_t (*out)[4], int max);
+// With `ground`, the ones the original screen shows are listed too (MD_EXTRA_SHOWN in the x
+// word), and for each the line of the screen its object stands on.
+int md_race_extraSprites(const Md* md, int margin, int top, int bottom, uint16_t (*out)[4], int16_t* ground, int max);
 
 #endif

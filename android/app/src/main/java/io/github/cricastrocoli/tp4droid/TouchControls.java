@@ -33,21 +33,29 @@ public class TouchControls extends View {
     private static final int[] COLOUR = {Color.WHITE, Color.rgb(250, 200, 40), Color.rgb(230, 50, 50),
             Color.rgb(60, 180, 80), Color.rgb(70, 110, 230), Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE,
             Color.rgb(255, 160, 70)};
-    // The default layout: centre (fraction of the screen) and radius (dp).
+    // The default layout (the user's, 2026-12-17): centre (fraction of the screen), radius (dp)
+    // and, optionally, a nudge from that centre in dp, so groups keep their spacing on any screen
+    // (A B X Y as a diamond around one point; Start beside Menu). Every pill has the same size.
+    private static final float PILL = 25, FACE = 28.8f, DIAMOND = 48;
     private static final float[][] DEFAULT = {
-            {0.13f, 0.70f, 74}, {0.835f, 0.80f, 36}, {0.925f, 0.62f, 36}, {0.745f, 0.62f, 36}, {0.835f, 0.44f, 36},
-            {0.07f, 0.24f, 32}, {0.93f, 0.24f, 32}, {0.565f, 0.93f, 24}, {0.435f, 0.93f, 24}, {0.5f, 0.07f, 24}};
+            {0.13f, 0.66f, 59.2f}, {0.87f, 0.66f, FACE, 0, DIAMOND}, {0.87f, 0.66f, FACE, DIAMOND, 0},
+            {0.87f, 0.66f, FACE, -DIAMOND, 0}, {0.87f, 0.66f, FACE, 0, -DIAMOND},
+            {0.07f, 0.24f, PILL}, {0.93f, 0.24f, PILL}, {0.93f, 0.08f, PILL, -90, 0}, {0.07f, 0.08f, PILL},
+            {0.93f, 0.08f, PILL}};
     // The Mega Drive pad's: A, B and C are Y, B and A here; X, L, R and Select aren't on it.
     private static final String[] MD_LABEL = {"", "B", "C", "A", null, null, null, "START", null, "MENU"};
+    private static final float MD_FACE = 32.8f;
     private static final float[][] MD_DEFAULT = {
-            {0.13f, 0.70f, 78}, {0.815f, 0.74f, 41}, {0.93f, 0.64f, 41}, {0.70f, 0.84f, 41}, null,
-            null, null, {0.815f, 0.50f, 26}, null, {0.5f, 0.07f, 24}};
+            {0.13f, 0.66f, 62.4f}, {0.84f, 0.66f, MD_FACE}, {0.84f, 0.66f, MD_FACE, 70, -28},
+            {0.84f, 0.66f, MD_FACE, -70, 28}, null, null, null, {0.5f, 0.08f, PILL, -45, 0}, null,
+            {0.5f, 0.08f, PILL, 45, 0}};
     private boolean md;
     static final int MAX_COPIES = 4;
 
     static final class Button {
         final int id, kind;
         float x, y;       // centre, fraction of the view
+        float ox, oy;     // the default's nudge, dp (0 once placed by hand or loaded)
         float scale = 1f;
         boolean hidden;
         Button(int id, float x, float y) { this.id = id; this.kind = id % COPY; this.x = x; this.y = y; }
@@ -105,7 +113,10 @@ public class TouchControls extends View {
         opacity = 1f;
         for (int k = 0; k < KINDS; k++) {
             float[] at = places()[k];
-            if (at != null) buttons.add(new Button(k, at[0], at[1]));
+            if (at == null) continue;
+            Button b = new Button(k, at[0], at[1]);
+            if (at.length > 3) { b.ox = at[3]; b.oy = at[4]; }
+            buttons.add(b);
         }
         if (s != null && !s.isEmpty()) {
             String[] parts = s.split(";");
@@ -119,6 +130,7 @@ public class TouchControls extends View {
                     if (id % COPY >= KINDS || places()[id % COPY] == null) continue;
                     Button b = find(id);
                     if (b == null) { b = new Button(id, 0, 0); buttons.add(b); }
+                    b.ox = b.oy = 0;
                     b.x = Float.parseFloat(p[1]);
                     b.y = Float.parseFloat(p[2]);
                     b.scale = Float.parseFloat(p[3]);
@@ -135,7 +147,7 @@ public class TouchControls extends View {
     String layout() {
         StringBuilder s = new StringBuilder(String.format(Locale.ROOT, "%.2f %.2f", size, opacity));
         for (Button b : buttons) {
-            s.append(String.format(Locale.ROOT, ";%d %.4f %.4f %.2f %d", b.id, b.x, b.y, b.scale, b.hidden ? 1 : 0));
+            s.append(String.format(Locale.ROOT, ";%d %.4f %.4f %.2f %d", b.id, fx(b), fy(b), b.scale, b.hidden ? 1 : 0));
         }
         return s.toString();
     }
@@ -154,17 +166,21 @@ public class TouchControls extends View {
 
     private static boolean pill(Button b) { return b.kind == L || b.kind == R || b.kind >= START; }
 
+    // A button's centre as a fraction of the view, its nudge included.
+    private float fx(Button b) { return b.ox == 0 || getWidth() == 0 ? b.x : b.x + b.ox * density * size / getWidth(); }
+    private float fy(Button b) { return b.oy == 0 || getHeight() == 0 ? b.y : b.y + b.oy * density * size / getHeight(); }
+
     // Where a button is drawn: its place on the screen (a fraction of each side), moved in just
     // enough to stay whole (buttons are sized in dp, so on a narrower screen the edge ones would
     // stick out).
     private float cx(Button b) {
         float half = pill(b) ? radius(b) * 1.5f : radius(b), edge = 4 * density, w = getWidth();
-        return w <= 2 * (half + edge) ? w / 2 : Math.max(half + edge, Math.min(w - half - edge, b.x * w));
+        return w <= 2 * (half + edge) ? w / 2 : Math.max(half + edge, Math.min(w - half - edge, fx(b) * w));
     }
 
     private float cy(Button b) {
         float half = pill(b) ? radius(b) * 0.62f : radius(b), edge = 4 * density, h = getHeight();
-        return h <= 2 * (half + edge) ? h / 2 : Math.max(half + edge, Math.min(h - half - edge, b.y * h));
+        return h <= 2 * (half + edge) ? h / 2 : Math.max(half + edge, Math.min(h - half - edge, fy(b) * h));
     }
 
     // ---- Editor ----------------------------------------------------------------------------
@@ -200,7 +216,7 @@ public class TouchControls extends View {
         int n = 1;
         while (find(COPY * n + selected.kind) != null) n++;
         float dx = (selected.x < 0.5f ? 1 : -1) * radius(selected) * 2.4f / Math.max(1, getWidth());
-        Button c = new Button(COPY * n + selected.kind, selected.x + dx, selected.y);
+        Button c = new Button(COPY * n + selected.kind, fx(selected) + dx, fy(selected));
         c.scale = selected.scale;
         buttons.add(c);
         selected = c;
@@ -401,6 +417,7 @@ public class TouchControls extends View {
                     selected.scale = Math.max(0.6f, Math.min(2f, pinchScale * spread(e) / pinchStart));
                     if (onSelect != null) onSelect.run();
                 } else if (e.getPointerCount() == 1) {
+                    selected.ox = selected.oy = 0;
                     selected.x = Math.max(0.02f, Math.min(0.98f, (e.getX() + dragDX) / getWidth()));
                     selected.y = Math.max(0.03f, Math.min(0.97f, (e.getY() + dragDY) / getHeight()));
                 }

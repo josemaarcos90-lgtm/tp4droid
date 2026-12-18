@@ -1,0 +1,17 @@
+# Top Gear 3000, from a championship saved at the shop (--resume): down to EXIT, B, then
+# the race holding X to accelerate.
+100 1 DOWN
+108 1 -
+130 1 DOWN
+138 1 -
+160 1 DOWN
+168 1 -
+190 1 DOWN
+198 1 -
+220 1 DOWN
+228 1 -
+250 1 DOWN
+258 1 -
+310 1 B
+318 1 -
+1200 1 X

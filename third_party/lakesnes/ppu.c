@@ -90,14 +90,17 @@ Ppu* ppu_init(Snes* snes) {
   ppu->fullComposing = false;
   ppu->fullSkipDraw = false;
   ppu->fullArmed = 0;
+  ppu->fullShown = 0;
   ppu->roadScale = 0;
-  ppu->hudMapTop = ppu->hudSpeedBottom = ppu->hudStay = false;
+  ppu->hudMapTop = ppu->hudSpeedBottom = ppu->hudStay = ppu->viewLow = false;
   ppu->objIdents = NULL;
+  ppu->objExtra = NULL;
   ppu->objAnchorXs = NULL;
   ppu->objAnchorYs = NULL;
   ppu->lineDepths = NULL;
   ppu->lineCams = NULL;
   ppu->interp = false;
+  ppu->twoViews = NULL;
   memset(ppu->objIdent, 0, sizeof(ppu->objIdent));
   memset(ppu->objAnchorX, 0, sizeof(ppu->objAnchorX));
   memset(ppu->objAnchorY, 0, sizeof(ppu->objAnchorY));
@@ -105,12 +108,16 @@ Ppu* ppu_init(Snes* snes) {
   ppu->lineCam = 0;
   ppu->wideMargin = 0;
   ppu->wideBuffer = NULL;
+  ppu->insetBuffer = NULL;
+  ppu->soloInset = ppu->insetShown = false;
   ppu->lineLeft = 0;
   ppu->lineRight = 256;
   ppu->hudMargin = 0;
   ppu->hudLine = NULL;
+  ppu->camSmooth = ppu->objGroundOrder = false;
+  ppu->tallRow = ppu->tallAnchor = 0;
   ppu->lineOut = NULL;
-  for(int i = 0; i < 128; i++) ppu->objGround[i] = PPU_NO_GROUND;
+  for(int i = 0; i < PPU_OBJS; i++) ppu->objGround[i] = PPU_NO_GROUND;
   memset(ppu->objShift, 0, sizeof(ppu->objShift));
   memset(ppu->objAlpha, 0, sizeof(ppu->objAlpha));
   ppu_setPixelOutputFormat(ppu, ppu_pixelOutputFormatBGRX);
@@ -120,6 +127,7 @@ Ppu* ppu_init(Snes* snes) {
 void ppu_free(Ppu* ppu) {
   free(ppu->full);
   free(ppu->wideBuffer);
+  free(ppu->insetBuffer);
   free(ppu);
 }
 
@@ -136,6 +144,7 @@ void ppu_reset(Ppu* ppu) {
   ppu->cgramBuffer = 0;
   memset(ppu->oam, 0, sizeof(ppu->oam));
   memset(ppu->highOam, 0, sizeof(ppu->highOam));
+  ppu->objExtras = 0;
   ppu->oamAdr = 0;
   ppu->oamAdrWritten = 0;
   ppu->oamInHigh = false;
@@ -520,7 +529,10 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
     int curLayer = layersPerMode[actMode][i];
     int curPriority = prioritysPerMode[actMode][i];
     bool layerActive = false;
-    if(!sub) {
+    if(curLayer == ppu->hudLayer && ppu->hudLine) {
+      // Top Gear port: the HUD's pixels bring what the windows did where they came from.
+      layerActive = sub ? ppu->layer[curLayer].subScreenEnabled : ppu->layer[curLayer].mainScreenEnabled;
+    } else if(!sub) {
       layerActive = ppu->layer[curLayer].mainScreenEnabled && (
         !ppu->layer[curLayer].mainScreenWindowed || !ppu_getWindowState(ppu, curLayer, x)
       );
@@ -537,8 +549,8 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
         if(curLayer == ppu->hudLayer && ppu->hudLine) {
           // Top Gear port: the HUD's parts moved (widescreen, full view)
           int32_t s = ppu->hudLine[PPU_OBJX(x)];
-          if(s < 0) continue;
-          int c = s & 0x1ff, r = s >> 9;
+          if(s < 0 || (s & (sub ? PPU_HUD_SUB_HIDDEN : PPU_HUD_MAIN_HIDDEN))) continue;
+          int c = s & 0x1ff, r = (s >> 9) & 0xff;
           pixel = ppu_getPixelForBgLayer(ppu, (c + ppu->hudRowH[r]) & 0x3ff, (r + 1 + ppu->hudRowV[r]) & 0x3ff, curLayer, curPriority);
           if(pixel > 0) { layer = curLayer; break; }
           continue;
@@ -606,7 +618,7 @@ static int ppu_getPixel(Ppu* ppu, int x, int y, bool sub, int* r, int* g, int* b
 // math, and the brightness (a table in place of three divisions a pixel). For the common
 // case only (modes 0, 1 and 3 without mosaic, hi-res or direct colour); false (nothing
 // drawn) for the rest. Pixels of see-through objects still go through ppu_handlePixel.
-typedef struct FastEntry { uint8_t layer, priority, windowed, hud; } FastEntry;
+typedef struct FastEntry { uint8_t layer, priority, windowed, hud, sub; } FastEntry;
 
 static int ppu_fastScreen(Ppu* ppu, int actMode, bool sub, FastEntry* out) {
   int n = 0;
@@ -619,6 +631,7 @@ static int ppu_fastScreen(Ppu* ppu, int actMode, bool sub, FastEntry* out) {
     out[n].priority = (uint8_t) prioritysPerMode[actMode][i];
     out[n].windowed = win;
     out[n].hud = l < 4 && l == ppu->hudLayer && ppu->hudLine != NULL;
+    out[n].sub = sub;
     n++;
   }
   return n;
@@ -642,10 +655,10 @@ static void ppu_fastScreenLine(Ppu* ppu, const FastEntry* e, int n, int y, uint8
     }
     if(l < 4 && e[i].hud) {
       for(int ox = a; ox < z; ox++) {
-        if(layerOut[ox] != 5 || (win && win[ox])) continue;
+        if(layerOut[ox] != 5) continue;
         int32_t s = ppu->hudLine[ox];
-        if(s < 0) continue;
-        int c = s & 0x1ff, r = s >> 9;
+        if(s < 0 || (s & (e[i].sub ? PPU_HUD_SUB_HIDDEN : PPU_HUD_MAIN_HIDDEN))) continue;
+        int c = s & 0x1ff, r = (s >> 9) & 0xff;
         int p = ppu_getPixelForBgLayer(ppu, (c + ppu->hudRowH[r]) & 0x3ff, (r + 1 + ppu->hudRowV[r]) & 0x3ff, l, e[i].priority);
         if(p > 0) { layerOut[ox] = (uint8_t) l; pixOut[ox] = (uint16_t) p; empty--; }
       }
@@ -773,6 +786,14 @@ bool ppu_bgOpaque(Ppu* ppu, int layer, int x, int line) {
   int lx = (x + ppu->bgLayer[layer].hScroll) & 0x3ff;
   int ly = (line + ppu->bgLayer[layer].vScroll) & 0x3ff;
   return ppu_getPixelForBgLayer(ppu, lx, ly, layer, false) || ppu_getPixelForBgLayer(ppu, lx, ly, layer, true);
+}
+
+// ... and which colour it has there (0: none).
+int ppu_bgPixel(Ppu* ppu, int layer, int x, int line) {
+  int lx = (x + ppu->bgLayer[layer].hScroll) & 0x3ff;
+  int ly = (line + ppu->bgLayer[layer].vScroll) & 0x3ff;
+  int front = ppu_getPixelForBgLayer(ppu, lx, ly, layer, true);
+  return front ? front : ppu_getPixelForBgLayer(ppu, lx, ly, layer, false);
 }
 
 static void ppu_handleOPT(Ppu* ppu, int layer, int* lx, int* ly) {
@@ -1042,11 +1063,49 @@ static bool ppu_windowStateAt(Ppu* ppu, int layer, int x) {
   return false;
 }
 
+// Top Gear 2's rain hides its map from the main screen with a window and shows it by taking
+// the subscreen's copy away from the picture. So a HUD pixel that the wide and full views
+// move has to be windowed where it came from (the fix is Top Gear PC 2.3.0's): what the
+// windows do to the HUD's layer at column x of the line now loaded, as the game set them.
+int32_t ppu_hudWindows(Ppu* ppu, int x) {
+  int l = ppu->hudLayer, left = ppu->lineLeft, edge = ppu->winEdge;
+  ppu->lineLeft = 0;
+  x = x < edge ? edge : x > 255 - edge ? 255 - edge : x;
+  bool in = ppu_windowStateAt(ppu, l, x);
+  ppu->lineLeft = (int16_t) left;
+  return in ? (ppu->layer[l].mainScreenWindowed ? PPU_HUD_MAIN_HIDDEN : 0) | (ppu->layer[l].subScreenWindowed ? PPU_HUD_SUB_HIDDEN : 0) : 0;
+}
+
+// The extra entries of the list whose first entry is at low RAM address adr (widescreen).
+static void ppu_loadExtras(Ppu* ppu, bool lowRam, uint16_t adr) {
+  int had = ppu->objExtras;
+  ppu->objExtras = 0;
+  const PpuObjExtra* e = NULL;
+  for(int k = 0; lowRam && ppu->objExtra && k < PPU_EXTRA_LISTS; k++)
+    if(ppu->objExtra[k].at == adr && ppu->objExtra[k].n) e = &ppu->objExtra[k];
+  int n = e ? (e->n < PPU_EXTRA_OBJS ? e->n : PPU_EXTRA_OBJS) : 0;
+  for(int k = 0; k < (n > had ? n : had); k++) {
+    int i = 128 + k;
+    bool on = k < n;
+    ppu->oam[i * 2] = on ? e->oam[k * 2] : 0xe0e0;
+    ppu->oam[i * 2 + 1] = on ? e->oam[k * 2 + 1] : 0;
+    uint8_t bits = (uint8_t) (3 << ((i & 3) * 2));
+    ppu->highOam[i >> 2] = (uint8_t) ((ppu->highOam[i >> 2] & ~bits) | ((on ? e->high[k] & 3 : 0) << ((i & 3) * 2)));
+    ppu->objGround[i] = on ? e->ground[k] : PPU_NO_GROUND;
+    ppu->objFlag[i] = on ? e->flag[k] : 0;
+    ppu->objIdent[i] = on ? e->ident[k] : 0;
+    ppu->objAnchorX[i] = on ? e->anchorX[k] : 0;
+    ppu->objAnchorY[i] = on ? e->anchorY[k] : 0;
+  }
+  ppu->objExtras = (uint8_t) n;
+}
+
 // An OAM byte about to be written by DMA from bank:adr: at the start of an entry, the
 // entry takes what the port recorded for that address.
 void ppu_tagObj(Ppu* ppu, uint8_t bank, uint16_t adr) {
   if(ppu->oamInHigh || ppu->oamSecondWrite || (ppu->oamAdr & 1)) return;
   bool lowRam = (bank == 0x7e || ((bank & 0x40) == 0 && (bank & 0x7f) < 0x40)) && adr < 0x2000;
+  if(ppu->oamAdr == 0 && (ppu->objExtra || ppu->objExtras)) ppu_loadExtras(ppu, lowRam, adr);
   ppu->objGround[ppu->oamAdr >> 1] = lowRam && ppu->objGrounds ? ppu->objGrounds[adr] : PPU_NO_GROUND;
   ppu->objFlag[ppu->oamAdr >> 1] = lowRam && ppu->objFlags ? ppu->objFlags[adr] : 0;
   bool ident = lowRam && ppu->objIdents;
@@ -1066,11 +1125,11 @@ void ppu_tagLine(Ppu* ppu, uint8_t bank, uint16_t adr) {
 
 // Top Gear port: a sprite's x. On a wide line, x up to its right edge counts as on the
 // right rather than wrapping to the left, and the HUD's sprites move out with the HUD.
-static int ppu_spriteX(Ppu* ppu, uint8_t index) {
+static int ppu_spriteX(Ppu* ppu, int index) {
   int x = ppu->oam[index] & 0xff;
   x |= ((ppu->highOam[index >> 3] >> (index & 7)) & 1) << 8;
   if(x >= (ppu->lineRight > 256 && !(ppu->objFlag[index >> 1] & PPU_OBJ_LEFT) ? ppu->lineRight : 256)) x -= 512;
-  if(ppu->hudLine && ppu->objGround[index >> 1] == PPU_NO_GROUND) x += ppu->objHudDx[index >> 1];
+  if(ppu->hudLine && index < 256 && ppu->objGround[index >> 1] == PPU_NO_GROUND) x += ppu->objHudDx[index >> 1];
   return x;
 }
 
@@ -1081,13 +1140,16 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
   // The game rotates sprite priority every frame so that, past the 32-sprite limit,
   // different sprites drop out each frame. A wide line has no such limit, so it keeps the
   // list's own order (nearest first) and far cars never cover near ones.
-  uint8_t index = ppu->objPriority && !wide ? (ppu->oamAdr & 0xfe) : 0;
+  // The extra entries (from 128 on) only on wide lines; index counts words of OAM, and on a
+  // narrow line it wraps round within the 128 as on the SNES.
+  int index = ppu->objPriority && !wide ? (ppu->oamAdr & 0xfe) : 0;
+  int count = wide ? ppu_objCount(ppu) : 128;
   int spritesFound = 0;
   int tilesFound = 0;
-  int maxSprites = wide ? 128 : 32, maxTiles = wide ? 1024 : 34;
-  uint8_t foundSprites[128] = {};
+  int maxSprites = wide ? PPU_OBJS : 32, maxTiles = wide ? 1024 : 34;
+  int foundSprites[PPU_OBJS] = {};
   // iterate over oam to find sprites in range
-  for(int i = 0; i < 128; i++) {
+  for(int i = 0; i < count; i++) {
     uint8_t y = ppu->oam[index] >> 8;
     // check if the sprite is on this line and get the sprite size
     uint8_t row = line - y;
@@ -1109,6 +1171,7 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
       }
     }
     index += 2;
+    if(!wide) index &= 0xff;
   }
   // Top Gear port: in the enhanced views, nearer objects always cover farther ones. The
   // game's own list isn't strictly in depth order (at some starting grids bits of far cars
@@ -1116,7 +1179,7 @@ static void ppu_evaluateSprites(Ppu* ppu, int line) {
   // objects without one (the HUD, messages) stay in front, then nearest first.
   if(wide || ppu->fullComposing) {
     for(int i = 1; i < spritesFound; i++) {
-      uint8_t e = foundSprites[i];
+      int e = foundSprites[i];
       int g = ppu->objGround[e >> 1];
       int key = g == PPU_NO_GROUND ? 0x7fff : g;
       int j = i;

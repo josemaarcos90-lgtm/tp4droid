@@ -87,3 +87,10 @@ void Tg3MergeSplitsBottom(TgRegs* r) {
   static const Splits k = { 0x0166, 0x016A, 0x00B6, 0x00C6, 0x4D96, 0x4DE2, 0x0482, 0x050E, 0x061E };
   merge_splits(r, &k);
 }
+
+// Network races with one player's view (solo_view.c): that player's splits.
+void tg3_solo_splits(TgRegs* r, int player) {
+  TgRegs in = *r;
+  if(player == 2) Tg3MergeSplitsBottom(r); else Tg3MergeSplits(r);
+  *r = in;
+}

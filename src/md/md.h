@@ -82,7 +82,16 @@ typedef struct {
   uint64_t lastChange; // 68000 clocks of the last TH change
 } MdPad;
 
-enum { MD_EXTRA_VIEW2 = 0x8000 };
+enum { MD_EXTRA_VIEW2 = 0x8000, MD_EXTRA_SHOWN = 0x4000 };   // SHOWN: the game's own list has it too
+
+// A race for two with one player's view over the whole picture, and the other's, if asked, for a
+// small window over it (256 x 104, without its dashboard). What the game does is the same.
+typedef struct MdSolo {
+  int player;        // 1 or 2
+  bool inset, insetShown;
+  struct MdSoloLine { uint16_t hsA, hsB, vsA, vsB; } line[224];   // the scrolls of the game's lines
+  uint32_t insetPixels[256 * 104];
+} MdSolo;
 
 // The widescreen picture, for the games that know how to draw beyond 256 pixels.
 // The game does the extra work when this is set: the renderer draws the world as wide
@@ -114,6 +123,9 @@ typedef struct {
   // A race for two at full height: the game's views (95 and 96 lines) are in black bands. They
   // are moved apart to the picture's halves, and the sky goes on above each (md_renderWide).
   bool tall;
+  // Not in a saved state (md_tg2_save_state leaves these two out).
+  const int16_t* extraGround;   // for `solo`: the line each stands on
+  MdSolo* solo;                 // or NULL
   // rowB, when set, is the line's row of plane B: 512 pixels as md_planePixelAt gives them.
   // noA: plane A has nothing on the line.
   struct { bool set, noA; uint16_t hsA, hsB, vsA, vsB; const int16_t* rowB; } line[224];
@@ -237,6 +249,8 @@ void md_renderLineWide(const MdVdp* vdp, int line, uint32_t* pixels, int width, 
 // The same into the whole picture (wide->width x 224), in its place there: with wide->tall, the
 // first line of each view gives the sky above it too.
 void md_renderWide(const MdVdp* vdp, int line, uint32_t* picture, const MdWide* wide);
+// The row of plane B a line shows (from 432 on, Top Gear 2's sky).
+int md_rowB(const MdVdp* vdp, int line);
 // With `tall`: the lines of sky above each view, and the views' first and last lines.
 enum { MD_TALL_SKY1 = 15, MD_TALL_SKY2 = 16, MD_VIEW1_TOP = 8, MD_VIEW1_END = 103, MD_VIEW2_TOP = 111, MD_VIEW2_END = 207 };
 // A pixel of plane A (0) or B (1) at a point of the plane (no scroll): the colour index

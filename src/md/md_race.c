@@ -175,6 +175,12 @@ static void addSprites(Md* md, uint32_t a3, uint32_t* sp,
 // clipping branches.
 void md_race_objectLoop(Md* md, int margin) {
   if(margin < 0) margin = 0;
+  if(md_port_watch) {   // as if the 68000 were at the loop's entry
+    uint32_t pc = md->cpu.pc;
+    md->cpu.pc = 0x00B5D8;
+    md_port_watch(md);
+    md->cpu.pc = pc;
+  }
   M68k* cpu = &md->cpu;
   const uint32_t a3 = cpu->a[3];
   const uint16_t mode = r16(md, a3 - 0x6B90);
@@ -312,6 +318,8 @@ typedef struct {
   int margin, top, bottom;
   uint16_t (*out)[4];
   int max, count;
+  int16_t* ground;
+  int16_t stands;
 } Extras;
 
 // $00B6F0 for one group, as the observer: every sprite record is checked against the wide
@@ -349,29 +357,32 @@ static void extraGroup(Extras* e, int16_t d1, int16_t d2, uint16_t d6, int count
     // it leaves out (everything after the object its loop stops at, things behind a hill
     // included) stays out.
     (void) shown;
-    if(yShown && x < right && xEnd > left) continue;
+    bool own = yShown && x < right && xEnd > left;
+    if(own && e->ground == NULL) continue;
     uint16_t word = peek16(md, a1 + 4);
     uint16_t tile = (uint16_t) ((d6 ^ (word & 0x1800)) + (word & 0x07FF));
     if(clipped) tile |= 0x8000;
     tile |= tileFlags;
     if(e->count < e->max) {
+      if(e->ground) e->ground[e->count] = (int16_t) (e->stands + yOffset - 128);
       uint16_t* o = e->out[e->count++];
       o[0] = (uint16_t) (y + yOffset);
       o[1] = (uint16_t) (size & 0xFF00);
       o[2] = tile;
       o[3] = (uint16_t) ((x + 0x80) & 0x1FF);
       if(yOffset >= 128 + MD_VIEW2_TOP) o[3] |= MD_EXTRA_VIEW2;
+      if(own) o[3] |= MD_EXTRA_SHOWN;
     }
   }
 }
 
-int md_race_extraSprites(const Md* md, int margin, int top, int bottom, uint16_t (*out)[4], int max) {
-  if(margin <= 0 && bottom <= 0 && top <= 0) return 0;
+int md_race_extraSprites(const Md* md, int margin, int top, int bottom, uint16_t (*out)[4], int16_t* ground, int max) {
+  if(margin <= 0 && bottom <= 0 && top <= 0 && ground == NULL) return 0;
   if(top < 0) top = 0;
   if(margin < 0) margin = 0;
   if(bottom < 0) bottom = 0;
   const M68k* cpu = &md->cpu;
-  Extras e = {md, cpu->a[3], margin, top, bottom, out, max, 0};
+  Extras e = {md, cpu->a[3], margin, top, bottom, out, max, 0, ground, (int16_t) cpu->d[2]};
   const uint16_t mode = peek16(md, e.a3 - 0x6B90);
   const uint32_t a2 = cpu->a[2];
   const int16_t d1Saved = (int16_t) cpu->d[1], d2 = (int16_t) cpu->d[2];

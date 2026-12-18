@@ -10,6 +10,7 @@ void md_port_roadP1(Md* md);
 void md_port_roadP2(Md* md);
 // road.c, not the game's: player 1's lines for the car's exact place between two of them.
 void md_port_roadBetween(Md* md);
+void md_port_roadBetweenP2(Md* md);
 // road.c: $8414 and $8402, the screen's lines from the road's, for player 1 and player 2.
 void md_port_linesP1(Md* md);
 void md_port_linesP2(Md* md);

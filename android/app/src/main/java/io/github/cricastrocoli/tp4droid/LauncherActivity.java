@@ -52,7 +52,7 @@ public class LauncherActivity extends Activity {
     static final String GITHUB_URL = "https://github.com/cricastrocoli/tp4droid";
     static final String YOUTUBE_URL = "https://www.youtube.com/@cricas";
 
-    private enum Page { HOME, SETTINGS, CONTROLS, NET, ABOUT, CHEEVOS }
+    private enum Page { HOME, SETTINGS, CONTROLS, NET, ABOUT, CHEEVOS, SLOTS }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Prefs prefs;
@@ -318,6 +318,7 @@ public class LauncherActivity extends Activity {
             case ABOUT: v = aboutPage(); break;
             case NET: v = netPage(); break;
             case CHEEVOS: v = cheevosPage(); break;
+            case SLOTS: v = slotsPage(); break;
             default: v = homePage(); break;
         }
         pageHolder.addView(v, match());
@@ -486,12 +487,21 @@ public class LauncherActivity extends Activity {
             public String label() { return getString(prefs.on("speed_bottom") ? R.string.pos_bottom : R.string.pos_top); }
             public void change(int s) { prefs.toggle("speed_bottom"); }
         });
+        // "Câmera suave" is off and hidden in 1.1 (decision of 2026-12-18: visual glitches in
+        // Top Gear 1); it comes back once tuned (Prefs.CAMERA_SMOOTHING).
+        if (Prefs.CAMERA_SMOOTHING) toggle(list, R.string.setting_camera, R.string.setting_camera_desc, "camera_smoothing");
         if (Prefs.wideScreen(this)) toggle(list, R.string.setting_side, R.string.setting_side_desc, "side_by_side");
+        option(list, R.string.setting_netview, R.string.setting_netview_desc, new Choice() {
+            final int[] names = {R.string.netview_both, R.string.netview_own, R.string.netview_inset};
+            public String label() { return getString(names[prefs.netView()]); }
+            public void change(int s) { prefs.setNetView(wrap(prefs.netView() + s, 3)); }
+        });
         section(list, R.string.section_assists);
         toggle(list, R.string.setting_laps, R.string.setting_laps_desc, "lap_counter");
         toggle(list, R.string.setting_rival, R.string.setting_rival_desc, "rival_highlight");
         toggle(list, R.string.setting_rear, R.string.setting_rear_desc, "rear_warning");
         toggle(list, R.string.setting_ghost, R.string.setting_ghost_desc, "ghost");
+        toggle(list, R.string.setting_best, R.string.setting_best_desc, "best_times");
         section(list, R.string.controls);
         toggle(list, R.string.setting_modern, R.string.setting_modern_desc, "modern_controls");
         option(list, R.string.setting_deadzone, R.string.setting_deadzone_desc, new Choice() {
@@ -1040,25 +1050,66 @@ public class LauncherActivity extends Activity {
         message(s.toString());
     }
 
-    // With a championship saved, asks first whether to carry it on: the game opens at its own
-    // title, as if nothing had been kept.
+    // With championships saved, asks first which to carry on, or whether to start another: the
+    // game opens at its own title, as if nothing had been kept.
     private void play() {
-        java.io.File save = Roms.championship(this, prefs.selected());
-        if (save == null || !prefs.on("auto_save")) { play(null, false); return; }
+        if (!prefs.on("auto_save") || Roms.championships(this, prefs.selected()).isEmpty()) { play(null, false, 0); return; }
+        slotsMode = SLOTS_PLAY;
+        showPage(Page.SLOTS);
+    }
+
+    private static final int SLOTS_PLAY = 0, SLOTS_DELETE = 1, SLOTS_REPLACE = 2;
+    private int slotsMode;
+
+    private View slotsPage() {
+        int g = prefs.selected();
+        java.util.List<Roms.Slot> all = Roms.championships(this, g);
+        LinearLayout list = pageColumn(slotsMode == SLOTS_DELETE ? R.string.slots_delete
+                : slotsMode == SLOTS_REPLACE ? R.string.slots_replace : R.string.slots_title);
+        if (slotsMode == SLOTS_REPLACE) list.addView(text(getString(R.string.slots_replace_desc, Roms.SLOTS), 14, INK_DIM, false), listItem());
+        for (Roms.Slot s : all) {
+            String when = android.text.format.DateUtils.formatDateTime(this, s.file.lastModified(),
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME);
+            String label = s.where != null ? s.where : Roms.name(this, g);
+            View r = actionRow(list, label, getString(R.string.slot_saved, when), () -> {
+                if (slotsMode == SLOTS_PLAY) play(null, true, s.number);
+                else if (slotsMode == SLOTS_REPLACE) askSlot(R.string.slots_replace_ask, R.string.slots_replace_yes, label, () -> play(null, false, s.number));
+                else askSlot(R.string.slots_delete_ask, R.string.slots_delete_yes, label, () -> {
+                    Roms.deleteChampionship(s);
+                    if (Roms.championships(this, g).isEmpty()) showPage(Page.HOME);
+                    else showPage(Page.SLOTS);
+                });
+            });
+            r.setContentDescription(label + " " + s.number);  // two may be at the same race
+            if (defaultFocus == null) defaultFocus = r;
+        }
+        if (slotsMode == SLOTS_PLAY) {
+            actionRow(list, getString(R.string.slots_new), getString(R.string.slots_new_desc), () -> {
+                if (all.size() < Roms.SLOTS) { play(null, false, 0); return; }
+                slotsMode = SLOTS_REPLACE;
+                showPage(Page.SLOTS);
+            });
+            actionRow(list, getString(R.string.slots_delete), null, () -> {
+                slotsMode = SLOTS_DELETE;
+                showPage(Page.SLOTS);
+            });
+        }
+        return scroll(list);
+    }
+
+    // Something that can't be undone: No is chosen to begin with, and the chosen one is filled
+    // in, as a controller has no other way to tell them apart.
+    private void askSlot(int question, int yes, String what, Runnable run) {
         if (asking != null && asking.isShowing()) return;
-        String when = android.text.format.DateUtils.formatDateTime(this, save.lastModified(),
-                android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_SHOW_TIME);
         asking = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle(R.string.continue_ask)
-                .setMessage(getString(R.string.continue_ask_desc, Roms.name(this, prefs.selected()), when))
-                .setPositiveButton(R.string.continue_yes, (d, w) -> play(null, true))
-                .setNegativeButton(R.string.continue_no, (d, w) -> play(null, false))
+                .setTitle(question)
+                .setMessage(what)
+                .setPositiveButton(yes, (d, w) -> run.run())
+                .setNegativeButton(android.R.string.cancel, null)
                 .show();
-        // Yes chosen to begin with, and the chosen one filled in: a controller has no other way
-        // to tell them apart.
         for (int b : new int[]{AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_POSITIVE}) {
             android.widget.Button button = asking.getButton(b);
-            android.graphics.drawable.GradientDrawable fill = new android.graphics.drawable.GradientDrawable();
+            GradientDrawable fill = new GradientDrawable();
             fill.setColor(ACCENT);
             fill.setCornerRadius(dp(10));
             android.graphics.drawable.StateListDrawable back = new android.graphics.drawable.StateListDrawable();
@@ -1072,25 +1123,26 @@ public class LauncherActivity extends Activity {
                     new int[]{Color.rgb(30, 16, 40), Color.rgb(30, 16, 40), Color.rgb(30, 16, 40), Color.WHITE}));
             button.setPadding(dp(22), 0, dp(22), 0);
         }
-        // After a touch Android gives no button the focus: Yes still shows as chosen, and A takes it.
-        android.widget.Button yes = asking.getButton(AlertDialog.BUTTON_POSITIVE), no = asking.getButton(AlertDialog.BUTTON_NEGATIVE);
-        yes.setSelected(true);
-        no.setOnFocusChangeListener((v, focused) -> yes.setSelected(!focused));
+        // After a touch Android gives no button the focus: the chosen one still shows, and A takes it.
+        android.widget.Button go = asking.getButton(AlertDialog.BUTTON_POSITIVE), no = asking.getButton(AlertDialog.BUTTON_NEGATIVE);
+        no.setSelected(true);
+        go.setOnFocusChangeListener((v, focused) -> no.setSelected(!focused));
         asking.setOnKeyListener((d, code, e) -> {
             if (code != KeyEvent.KEYCODE_BUTTON_A && code != KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER) return false;
-            if (yes.isFocused() || no.isFocused()) return false;
-            if (e.getAction() == KeyEvent.ACTION_UP) yes.performClick();
+            if (go.isFocused() || no.isFocused()) return false;
+            if (e.getAction() == KeyEvent.ACTION_UP) no.performClick();
             return true;
         });
-        yes.requestFocus();
+        no.requestFocus();
     }
 
     private AlertDialog asking;
 
-    private void play(String net) { play(net, false); }
+    private void play(String net) { play(net, false, 0); }
 
-    // net: null for one device, "host" to wait for player 2, or the address to join.
-    private void play(String net, boolean carryOn) {
+    // net: null for one device, "host" to wait for player 2, or the address to join. slot: the
+    // saved championship to carry on, or the one a new championship takes the place of.
+    private void play(String net, boolean carryOn, int slot) {
         int g = prefs.selected();
         Intent i = new Intent(this, CreditsActivity.class);
         i.putExtra(GameActivity.EXTRA_ROM, Roms.rom(this, g).getAbsolutePath());
@@ -1098,6 +1150,8 @@ public class LauncherActivity extends Activity {
         i.putExtra(GameActivity.EXTRA_LAYOUT, prefs.layout(g == Roms.MD_TG2));
         if (net != null) i.putExtra(GameActivity.EXTRA_NET, net);
         if (carryOn) i.putExtra(GameActivity.EXTRA_CONTINUE, true);
+        if (slot > 0) i.putExtra(GameActivity.EXTRA_SLOT, slot);
+        if (page == Page.SLOTS) page = Page.HOME;  // where the launcher is on coming back
         startActivity(i);
         overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
@@ -1154,6 +1208,12 @@ public class LauncherActivity extends Activity {
 
     private void goBack() {
         if (page == Page.HOME) { finish(); return; }
+        if (page == Page.SLOTS) {
+            boolean list = slotsMode != SLOTS_PLAY;
+            slotsMode = SLOTS_PLAY;
+            showPage(list ? Page.SLOTS : Page.HOME);  // Home starts on Play
+            return;
+        }
         Page from = page;
         showPage(Page.HOME);
         String title = getString(from == Page.SETTINGS ? R.string.settings : from == Page.CONTROLS ? R.string.controls

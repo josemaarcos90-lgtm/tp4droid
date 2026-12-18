@@ -40,9 +40,7 @@
 #else
 #define GAME_EXE "topgear"
 #endif
-#ifndef TG_APP_VERSION
-#define TG_APP_VERSION "1.1.0"
-#endif
+#include "app_version.h"
 
 #define NGAMES TG_GAME_COUNT
 
@@ -112,7 +110,7 @@ static struct {
 
 // Row ids on the list pages.
 enum {
-  R_NONE = 1000, R_STEAM, R_VIEW, R_MAP, R_SPEED, R_SIDE, R_LAPS, R_RIVAL, R_REAR, R_GHOST, R_LANGUAGE, R_AUTOSAVE, R_MUSIC,
+  R_NONE = 1000, R_STEAM, R_VIEW, R_MAP, R_SPEED, R_CAMERA, R_SIDE, R_NETVIEW, R_LAPS, R_RIVAL, R_REAR, R_GHOST, R_BEST, R_LANGUAGE, R_AUTOSAVE, R_MUSIC,
   R_FULLSCREEN, R_WIDE, R_BLUR, R_ASPECT, R_FILTER, R_INTEGER, R_TV, R_SMOOTH, R_HIGHFPS, R_VSYNC,
   R_MODERN, R_DEADZONE, R_RUMBLE,
   R_LOGIN, R_SIGNUP, R_LOGOUT, R_RETRY, R_FIELD_USER, R_FIELD_PASS, R_LOGIN_GO,
@@ -157,6 +155,8 @@ static void loadSettings(void) {
   put("rival_highlight", 1);
   put("lap_counter", 1);
   put("rear_warning", 1);
+  put("net_own_view", 1);
+  put("net_window", 1);
   put("modern_controls", 1);
   // The same defaults as the game's (src/main.c).
   const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
@@ -652,12 +652,19 @@ static void buildSettings(void) {
   }
   option(R_MAP, S_setting_map, S_setting_map_desc, S(on("map_top") ? S_pos_top : S_pos_bottom), false);
   option(R_SPEED, S_setting_speed, S_setting_speed_desc, S(on("speed_bottom") ? S_pos_bottom : S_pos_top), false);
+  toggle(R_CAMERA, S_setting_camera, S_setting_camera_desc, "camera_smoothing");
   if(L.wideScreen) toggle(R_SIDE, S_setting_side, S_setting_side_desc, "side_by_side");
+  {
+    int v = !on("net_own_view") ? 0 : on("net_window") ? 2 : 1;
+    const int names[3] = {S_netview_both, S_netview_own, S_netview_inset};
+    option(R_NETVIEW, S_setting_netview, S_setting_netview_desc, S(names[v]), false);
+  }
   section(S_section_assists);
   toggle(R_LAPS, S_setting_laps, S_setting_laps_desc, "lap_counter");
   toggle(R_RIVAL, S_setting_rival, S_setting_rival_desc, "rival_highlight");
   toggle(R_REAR, S_setting_rear, S_setting_rear_desc, "rear_warning");
   toggle(R_GHOST, S_setting_ghost, S_setting_ghost_desc, "ghost");
+  toggle(R_BEST, S_setting_best, S_setting_best_desc, "best_times");
   section(S_section_game);
   option(R_LANGUAGE, S_setting_language, S_setting_language_desc, S(on("language") ? S_language_pt : S_language_en), false);
   toggle(R_AUTOSAVE, S_setting_autosave, S_setting_autosave_desc, "auto_save");
@@ -895,10 +902,18 @@ static void rowActivate(int id, int dir, bool chosen) {
     case R_MAP: put("map_top", !on("map_top")); break;
     case R_SPEED: put("speed_bottom", !on("speed_bottom")); break;
     case R_SIDE: put("side_by_side", !on("side_by_side")); break;
+    case R_NETVIEW: {
+      int v = wrap((!on("net_own_view") ? 0 : on("net_window") ? 2 : 1) + s, 3);
+      put("net_own_view", v > 0);
+      put("net_window", v == 2);
+      break;
+    }
     case R_LAPS: put("lap_counter", !on("lap_counter")); break;
     case R_RIVAL: put("rival_highlight", !on("rival_highlight")); break;
     case R_REAR: put("rear_warning", !on("rear_warning")); break;
+    case R_CAMERA: put("camera_smoothing", !on("camera_smoothing")); break;
     case R_GHOST: put("ghost", !on("ghost")); break;
+    case R_BEST: put("best_times", !on("best_times")); break;
     case R_LANGUAGE: put("language", !on("language")); ui_portuguese = on("language"); break;
     case R_AUTOSAVE: put("auto_save", !on("auto_save")); break;
     case R_MUSIC: put("keep_music", !on("keep_music")); break;

@@ -20,8 +20,11 @@ public class GameActivity extends SDLActivity {
     static final String EXTRA_NET = "net";
     // The saved championship is carried on from its next race (src/main.c, --continue).
     static final String EXTRA_CONTINUE = "continue";
+    // Which one; without EXTRA_CONTINUE, the one a new championship takes the place of.
+    static final String EXTRA_SLOT = "slot";
 
     static native void nativeTouch(int mask);
+    static native void nativeTouchShown(boolean shown);
     static native void nativeMenu();
     static native void nativeMenuSet(String name, int value);
     static native void nativeMenuAction(int action);
@@ -41,9 +44,32 @@ public class GameActivity extends SDLActivity {
         if ("host".equals(net)) args.add("--net-host");
         else if (net != null) { args.add("--net-join"); args.add(net); }
         if (net != null) { args.add("--net-name"); args.add(Build.MODEL.replace('_', ' ')); }
+        if (net != null) {
+            // The race's buttons, for finding what went wrong on a device: in Android/media,
+            // which adb can read on every device (Android/data it can't on some).
+            java.io.File records = netRecordDir();
+            if (records != null) { args.add("--net-record"); args.add(records.getPath()); }
+        }
         if (net == null && getIntent().getBooleanExtra(EXTRA_CONTINUE, false)) args.add("--continue");
+        int slot = getIntent().getIntExtra(EXTRA_SLOT, 0);
+        if (net == null && slot > 0) { args.add("--slot"); args.add(String.valueOf(slot)); }
         if (rom != null) args.add(rom);
         return args.toArray(new String[0]);
+    }
+
+    // Android/media/<app>/recordings (the app's own, made by the system), or null.
+    @SuppressWarnings("deprecation")
+    private java.io.File netRecordDir() {
+        try {
+            for (java.io.File media : getExternalMediaDirs()) {
+                if (media == null) continue;
+                java.io.File dir = new java.io.File(media, "recordings");
+                if (dir.isDirectory() || dir.mkdirs()) return dir;
+            }
+        } catch (RuntimeException e) {
+            // no shared storage: no recording
+        }
+        return null;
     }
 
     @Override
@@ -73,8 +99,14 @@ public class GameActivity extends SDLActivity {
         }
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
         if (getIntent().getStringExtra(EXTRA_NET) != null) wifiLock = NetLobby.wifiLock(this);
+        requestRefreshRate(new Prefs(this).on("high_fps"));
         menu = new GameMenu(this, new GameMenu.Listener() {
-            public void set(String name, int value) { nativeMenuSet(name, value); }
+            public void set(String name, int value) {
+                nativeMenuSet(name, value);
+                // High frame rate on or off (turning smooth motion off turns it off too).
+                if (name.equals("high_fps") || (name.equals("smooth") && value == 0))
+                    requestRefreshRate(name.equals("high_fps") && value != 0);
+            }
             public void action(int a) { nativeMenuAction(a); }
             public void closed() { updateTouch(); }
             public void login() {
@@ -105,6 +137,30 @@ public class GameActivity extends SDLActivity {
         updateTouch();
     }
 
+    // With the high frame rate on, ask Android for the screen's fastest refresh rate at its
+    // current resolution: many phones keep apps at 60 Hz (or let the rate drop when the screen
+    // isn't touched) unless asked, and the in-between pictures would never show. Off, the
+    // system's own choice stands (it saves battery).
+    private void requestRefreshRate(boolean high) {
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        int id = 0;  // no preference
+        if (high) {
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode current = display.getMode(), best = current;
+            for (android.view.Display.Mode m : display.getSupportedModes()) {
+                if (m.getPhysicalWidth() == current.getPhysicalWidth()
+                        && m.getPhysicalHeight() == current.getPhysicalHeight()
+                        && m.getRefreshRate() > best.getRefreshRate()) best = m;
+            }
+            id = best.getModeId();
+            android.util.Log.v("TP4Droid", "display mode: " + best.getPhysicalWidth() + "x"
+                    + best.getPhysicalHeight() + " @ " + best.getRefreshRate() + " Hz");
+        }
+        if (lp.preferredDisplayModeId == id) return;
+        lp.preferredDisplayModeId = id;
+        getWindow().setAttributes(lp);
+    }
+
     // Automatic: the controls show only while no controller is connected, and go as soon as one
     // is (and come back when it goes).
     private void updateTouch() {
@@ -112,6 +168,7 @@ public class GameActivity extends SDLActivity {
         boolean show = (touchMode == 1 || !controllerConnected()) && (menu == null || !menu.showing());
         if (!show) touch.releaseAll();
         touch.setVisibility(show ? android.view.View.VISIBLE : android.view.View.GONE);
+        nativeTouchShown(show);  // the rear warning's arrows keep clear of the buttons
     }
 
     private boolean controllerConnected() {
@@ -154,6 +211,12 @@ public class GameActivity extends SDLActivity {
             menu.showMenu(settings, lockedHidden, net);
             updateTouch();
         });
+    }
+
+    // Called from the game (src/main.c, slotNotice): about the saved championships.
+    public void slotNotice(String unused, String unused2, int what, int unused3) {
+        runOnUiThread(() -> android.widget.Toast.makeText(this, getString(what == 0 ? org.libsdl.app.R.string.slots_full : org.libsdl.app.R.string.slots_unreadable),
+                android.widget.Toast.LENGTH_LONG).show());
     }
 
     // Called from the game (src/main.c, androidNetScreen): a 2-player race's waiting or

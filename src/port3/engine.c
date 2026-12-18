@@ -502,7 +502,17 @@ void Tg3PlayerEngine(TgRegs* r) {
     zs(0x21, a);
   }
 
-  // $03:F1EC: thrown sideways.
+  // $03:F1EC: thrown sideways. It starts when the car hits another or something by the road
+  // (which halves its speed elsewhere) and only dies down from there: a rise is a new knock.
+  {
+    static uint16_t thrown[2];
+    int p = player_of();
+    uint16_t now = absw(z(0x1C));
+    if(p >= 0) {
+      if(now > thrown[p]) rumble(tg2_rumble_bump);
+      thrown[p] = now;
+    }
+  }
   if(z(0x1C) != 0) {
     mul(z(0x1C), swap(frames()));
     add_result(za(0x04), za(0x06));
@@ -573,6 +583,7 @@ void Tg3PlayerEngine(TgRegs* r) {
       if(s == 0 || s == 5) skid = false;
     }
     if(skid) {
+      if(z(0x44) & 0x10) rumble(tg2_rumble_skid);  // not the wheels spinning while the revs catch up
       // The tyres' squeal.
       uint16_t c = (uint16_t) (z(0x46) - frames());
       zs(0x46, c);

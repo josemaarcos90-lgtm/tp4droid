@@ -16,6 +16,9 @@
 
 void Tg3SendShapeRom(TgRegs* r);
 void Tg3DrawBar(TgRegs* r);
+void tg3_extra_pass(uint16_t limit, bool on);  // dsp_objects.c
+void tg3_extra_pass_end(void);
+extern bool dsp4_roomy;  // lakesnes/dsp4.h
 extern uint16_t tg3_obj_ident;
 
 static uint16_t z(const TgRegs* r, uint8_t o) { return ram16((uint16_t) (r->d + o)); }
@@ -174,6 +177,67 @@ static void draw_other(TgRegs* r, const Pass* p, uint16_t x, uint16_t y) {
   send_rom_shape(r, tg_read16(0x7F0000 + a));
 }
 
+bool tg3_solo_passing;  // solo_view.c runs the pass on a copy of the game's state
+void Tg3SendObject(TgRegs* r);      // $02:D934
+void Tg3SendObjectFlat(TgRegs* r);  // $02:D988
+void tg3_send_object_cae5(TgRegs* r);
+
+// The scenery handlers the game runs as original code (the races take their time), in C for
+// solo_view.c's pass, which must take none. Each reads the object's entry in the track's
+// scenery list (X: its kind's offset, $1C: the entry): its shape ($24), side ($20), height
+// ($22) and flags ($26), then places it.
+static uint16_t kind_side(uint16_t e) {
+  uint16_t a = (uint16_t) ((tg_read16(0x7E8CB3 + e) & 0xFF) << 4);
+  return (a & 0x0800) ? (uint16_t) (a | 0xF000) : a;
+}
+static void kind_flags(TgRegs* r, uint16_t e) { zs(r, 0x26, (uint16_t) (((tg_read16(0x7E8CB4 + e) & 0x0700) << 1) | z(r, 0x26))); }
+// The height off the road where it bends ($84:A200 by the turn's place), less sink.
+static uint16_t kind_rise(uint16_t e, uint16_t sink, uint16_t add) {
+  uint16_t x = (uint16_t) ((w(0x0024) - tg_read16(0x7E8CB6 + e)) & 0x3E);
+  return (uint16_t) (tg_read16(0x84A200 + x) - sink + add);
+}
+static bool solo_kind(TgRegs* r, uint16_t target) {
+  uint16_t e = z(r, 0x1C);
+  switch(target) {
+  case 0xDA46:  // nothing
+    r->c = false;
+    return true;
+  case 0xDCEC:  // standing, placed by $CAE5, else again with shape $BC30 at the road
+    zs(r, 0x24, tg_read16(0x86AF06 + r->x));
+    zs(r, 0x20, kind_side(e));
+    kind_flags(r, e);
+    zs(r, 0x22, kind_rise(e, 0, 0xFFC0));
+    tg3_send_object_cae5(r);
+    if(r->c) return true;
+    zs(r, 0x22, 0);
+    zs(r, 0x24, 0xBC30);
+    tg3_send_object_cae5(r);
+    return true;
+  case 0xDAAF:  // standing, at its height where the road bends
+    zs(r, 0x24, tg_read16(0x86AF06 + r->x));
+    zs(r, 0x20, kind_side(e));
+    kind_flags(r, e);
+    zs(r, 0x22, kind_rise(e, 0, 0xFFC0));
+    Tg3SendObject(r);
+    return true;
+  case 0xDAFD:  // standing, raised by its entry's height
+    zs(r, 0x24, tg_read16(0x86AF06 + r->x));
+    zs(r, 0x20, kind_side(e));
+    kind_flags(r, e);
+    zs(r, 0x22, kind_rise(e, (uint16_t) ((tg_read16(0x7E8CB5 + e) & 0xF0) >> 1), 0xFFE0));
+    Tg3SendObject(r);
+    return true;
+  case 0xDB4D:  // on the road, standing or flat
+    zs(r, 0x24, tg_read16(0x86AF06 + r->x));
+    kind_flags(r, e);
+    zs(r, 0x20, kind_side(e));
+    zs(r, 0x22, 0);
+    if(tg_read16(0x7E8CB5 + e) & 0x10) Tg3SendObjectFlat(r);
+    else Tg3SendObject(r);
+    return true;
+  }
+  return false;
+}
 // The section's scenery handler (X: its kind), in C when there is one. Returns carry.
 static bool scenery(TgRegs* r, uint16_t kind, uint16_t site) {
   r->x = kind;
@@ -182,6 +246,12 @@ static bool scenery(TgRegs* r, uint16_t kind, uint16_t site) {
   if(fn != NULL && fn->call == TG_CALL_JSR) {
     fn->fn(r);
     if(!tg_port_take_declined()) return r->c;
+  }
+  if(tg3_solo_passing) {
+    // The 1-player view of a network race, drawn on a copy (solo_view.c): the original code
+    // would take the console's time, and the race's must not change.
+    if(!solo_kind(r, target)) r->c = false;
+    return r->c;
   }
   tg_call_jsr(r, target, (uint16_t) (site + 3), TG_MX_16);
   return r->c;
@@ -271,6 +341,11 @@ static void scenery_loop(TgRegs* r, const Pass* p) {
     a1a = adc16(r, a1a, p->list_add);
   }
   zs(r, 0x1A, a1a);
+  // Widescreen: the chip gets more room for sprites, and those past the buffer's 128 go
+  // into the list's extra entries (dsp_objects.c), so the far objects still show.
+  uint16_t m = (uint16_t) (tg_port_wide_margin > 0 ? tg_port_wide_margin : 0);
+  dsp4_roomy = m > 0;
+  tg3_extra_pass(a1a, m > 0);
   zs(r, 0x3C, z(r, p->on_dp) == 0 ? 0x1000 : 0);
   dwait();
   dput(5);
@@ -301,7 +376,6 @@ static void scenery_loop(TgRegs* r, const Pass* p) {
   // The chip's command 9: the screen's centre, the view, then the window objects are kept
   // in: x from 0 to $100, y from `keep` to the bottom. Widescreen (an enhancement) widens
   // the x range by the side areas, which the PPU shows (x past 255 wraps round to the left).
-  uint16_t m = (uint16_t) (tg_port_wide_margin > 0 ? tg_port_wide_margin : 0);
   const uint16_t kStart[] = { 9, 0x80, p->view, 0, (uint16_t) -m, (uint16_t) (0x100 + m), p->keep };
   for(unsigned i = 0; i < sizeof(kStart) / sizeof(kStart[0]); i++) dput(kStart[i]);
   uint16_t h = w(0x1EF2 + p->cam);
@@ -531,6 +605,7 @@ next_section:
   r->c = true;
 
 done:
+  tg3_extra_pass_end();
   if(tg_port_net && z(r, 0x14) != z(r, p->end_dp)) find_target(r, p, own, at_car);
   // $D1E7: the end of the pass, and the near scenery's overlay.
   dput(0);
@@ -593,11 +668,27 @@ static const Pass kBottom = { 0x0188, 0x440, 0xCA, 0x92, 0xB3, 2, 0x02D9, 0x1E68
                               0xA9, 0xDC, 0x74, 0x0A, 0x40, 0x1EE2, 0x1E62, 0x1E68, 0x1DF8, 0xDC, 0x35, 0x014E,
                               8, 0x40, 0x1000, 6, false, false };
 
+// Where each half's sprite list stood when its pass began (after the pieces other code put
+// first): solo_view.c's pass starts there again.
+uint16_t tg3_list_start[2];
 void Tg3SceneryLoop(TgRegs* r) {
+  tg3_list_start[0] = w(kOne.list);
   tg3_ghost_update();
   g_ghost_pass = tg3_ghost_section != 0xFFFF;
   scenery_loop(r, &kOne);
   g_ghost_pass = false;
 }
-void Tg3SceneryLoopTop(TgRegs* r) { scenery_loop(r, &kTop); }
-void Tg3SceneryLoopBottom(TgRegs* r) { scenery_loop(r, &kBottom); }
+void Tg3SceneryLoopTop(TgRegs* r) { tg3_list_start[0] = w(kTop.list); scenery_loop(r, &kTop); }
+// One player's view of a 2-player race (solo_view.c): that player's objects as the 1-player
+// view places them, kept from the view's top line (the bottom half's pass keeps them from
+// its own top, line $74, and the top half's has the shorter view's place on the screen).
+void tg3_solo_scenery(TgRegs* r, int player) {
+  TgRegs in = *r;
+  Pass p = player == 2 ? kBottom : kOne;
+  p.keep = 4;
+  ws(p.list, tg3_list_start[player == 2]);
+  g_ghost_pass = false;
+  scenery_loop(r, &p);
+  *r = in;
+}
+void Tg3SceneryLoopBottom(TgRegs* r) { tg3_list_start[1] = w(kBottom.list); scenery_loop(r, &kBottom); }

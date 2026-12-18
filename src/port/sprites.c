@@ -130,7 +130,10 @@ static uint16_t oam_base(TgRegs* r, const Variant* v);
 // Full-screen view (an enhancement, off by default): each OAM buffer entry an object adds
 // records the line the object stands on, so the PPU can move it with the road (ppu_full.c).
 bool tg_port_full_view;
+bool tg_port_smooth_hills;
 bool tg_port_side_by_side;
+uint8_t tg_port_solo_view;
+bool tg_port_solo_inset;
 bool tg_port_net;
 int tg_port_wide_margin;
 uint8_t tg_port_race_frame;
@@ -154,7 +157,7 @@ static void mark_ground(TgRegs* r, const Variant* v, uint16_t from, int16_t grou
 static bool add_parts_all(TgRegs* r, const Variant* v);
 
 static bool add_sprite(TgRegs* r, const Variant* v) {
-  if(!tg_port_full_view && !tg_port_wide_margin && !g_ghost && !tg_port_interp) return add_parts_all(r, v);
+  if(!tg_port_full_view && !tg_port_solo_view && !tg_port_wide_margin && !g_ghost && !tg_port_interp) return add_parts_all(r, v);
   uint16_t y0 = ram16(0x1B92);
   // Where this sprite is drawn: an object's first sprite gives its movement.
   int16_t sx = (int16_t) ram16(0x1B88), sy = (int16_t) ram16(0x1B8A);
@@ -421,7 +424,7 @@ static void close_split(TgRegs* r, const SpriteView* w, const Variant* v) {
     oam_write16(r, v, (uint16_t) (y + 2), 0);
   }
   ram16_set(0x1B92, y);
-  if(tg_port_full_view || tg_port_wide_margin) mark_ground(r, v, y0, (int16_t) (pos >> 8));
+  if(tg_port_full_view || tg_port_solo_view || tg_port_wide_margin) mark_ground(r, v, y0, (int16_t) (pos >> 8));
   // They are there to fill that line's sprite limit, just past the right edge; a wide
   // screen would show them.
   if(tg_port_wide_margin) {
@@ -461,7 +464,7 @@ static void run_special(TgRegs* r, const Variant* v, uint16_t table, uint16_t re
   h.v = false;
   flags_nz16(&h, x);
   tg_call_jsr(&h, abs16(r, (uint16_t) (table + x)), ret, TG_MX_16);
-  if(tg_port_full_view || tg_port_wide_margin || tg_port_interp) {
+  if(tg_port_full_view || tg_port_solo_view || tg_port_wide_margin || tg_port_interp) {
     uint16_t base = oam_base(r, v);
     for(uint16_t y = y0; y < ram16(0x1B92); y = (uint16_t) (y + 4)) {
       int16_t* g = &tg_port_obj_grounds[(uint16_t) (base + y) & 0x1FFF];
@@ -572,7 +575,7 @@ static void build_view(TgRegs* r, const SpriteView* w) {
     g_rival = 0x8000 | TG_P2_CAR;
     tg_port_vram_write(0x3FF0, kStarTile, 16);
   }
-  if(tg_port_full_view || tg_port_wide_margin || tg_port_ghost || tg_port_interp) {
+  if(tg_port_full_view || tg_port_solo_view || tg_port_wide_margin || tg_port_ghost || tg_port_interp) {
     uint16_t base = oam_base(r, v);
     for(uint16_t y = 0; y < 0x200; y++) {
       tg_port_obj_grounds[(uint16_t) (base + y) & 0x1FFF] = PPU_NO_GROUND;

@@ -115,6 +115,9 @@ enum { TG_WAITS = 1, TG_TIMED = 2, TG_NATIVE = 4 };
 void tg_port_wait(void);
 // For the next frames, DMAs in vertical blank take a quarter of their time (lakesnes/dma.c).
 void tg_port_quick_dma(uint8_t frames);
+// The machine is on the line of its H and V timer interrupt ($4207-$420A), past the dot where
+// that fires: a WAI for it now would last until the next interrupt of another kind.
+bool tg_port_line_irq_passed(void);
 
 // Where the machine has to be for a waiting routine to carry on: after tg_port_wait, back
 // where it waited, with the CPU idling (WAI) until then; after a call to original code
@@ -191,8 +194,9 @@ static inline uint16_t tg_port_smooth_step(int16_t* carry, uint16_t step) {
 
 // Counts the race's top-of-frame interrupts (RaceIrqTop): changes every frame of a race.
 extern uint32_t tg_port_race_irqs;
-// Top Gear 2 and 3000: counts of each player's knocks and nitro bursts, for controller rumble.
-extern uint32_t tg2_rumble_bump[2], tg2_rumble_nitro[2];
+// Top Gear 2 and 3000: counts of each player's knocks and nitro bursts, and of the car's updates
+// with its tyres skidding, for controller rumble.
+extern uint32_t tg2_rumble_bump[2], tg2_rumble_nitro[2], tg2_rumble_skid[2];
 // Top Gear 3000's sprite lists, $1576 on: two of $220 bytes for each half of the screen.
 #define TG3_LISTS 0x880
 // Counts of the player cars' race updates (Top Gear 2 and 3000): the frontend sees a race
@@ -234,10 +238,20 @@ void tg_port_menu_reset(void);  // after a reset of the machine
 #define TG_CHECKPOINT_MAX 0x11C
 extern uint8_t tg_port_checkpoint[TG_CHECKPOINT_MAX];
 extern bool tg_port_checkpoint_new, tg_port_resume;
+// The title and its menus came up: whatever championship was under way is behind, so the next
+// checkpoint belongs to another one (the frontend keeps several, each in its slot).
+extern bool tg_port_checkpoint_fresh;
+extern bool tg_port_raced;  // Top Gear 3000: a race has run (set by it, cleared by the frontend)
 extern bool tg_port_checkpoint_over;  // the championship has ended: its checkpoint is no use now
 extern bool tg_port_full_view;
+extern bool tg_port_smooth_hills;  // Top Gear 2 / 3000: the 1-player race's hills move the horizon gently
 extern bool tg_port_net;  // a network race: nothing the game goes by may depend on this screen's width
 extern bool tg_port_side_by_side;  // 2 players in widescreen: the views side by side
+// Network races: only this player's view (1 or 2), over the whole screen; 0: both views. With
+// tg_port_solo_inset the other player's is drawn too, small (tg_game_inset_pixels). Each
+// device's own choice: nothing the game keeps in its memory depends on them.
+extern uint8_t tg_port_solo_view;
+extern bool tg_port_solo_inset;
 extern int tg_port_wide_margin;  // extra pixels on each side, 0 when off
 extern uint8_t tg_port_race_frame;
 extern int16_t tg_port_obj_grounds[0x2000];
@@ -334,6 +348,15 @@ extern uint16_t tg_port_ghost_key, tg_port_ghost_word;
 extern uint8_t tg_port_obj_flags[0x2000];
 void tg_port_ghost_update(void);
 void tg2_ghost_update(void);  // port2/ghost.c
+// Best times (best_times.c), an enhancement: Top Gear's course preview shows the players' own
+// best race time on each course (frames; 0 for none) in place of the game's lap record.
+#define TG_BEST_COURSES 32
+extern bool tg_port_best_times;
+extern uint8_t tg_port_best_player;  // whose times are noted: 1 or 2 (a network race), 0 for both
+extern uint16_t tg_port_best[TG_BEST_COURSES];
+extern bool tg_port_best_changed;  // set when a new best time is noted
+void tg_port_best_note(int player, uint16_t course, uint16_t time);
+uint16_t tg_port_best_time(uint16_t course);  // the best of the noted times and the ghost race's
 // Top Gear 2 auto-save (an enhancement, off by default): each country's password is kept
 // (menu_flow.c), and the password screen starts with the last one filled in.
 #define TG2_PASSWORD_LETTERS 22

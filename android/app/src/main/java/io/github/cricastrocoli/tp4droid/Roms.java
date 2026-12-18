@@ -62,15 +62,83 @@ final class Roms {
         return d;
     }
 
-    // The game's saved championship, or null: the same files and sizes as src/main.c
-    // (checkpointFile, canContinue).
-    private static final String[] CHAMPIONSHIPS = {"championship.bin", "championship2.bin", "championship3.state", "championship-md.state"};
+    // The game's saved championships, each in its slot: the same files and sizes as src/main.c
+    // (checkpointFile, slotUsed). The first slot's name is the one from before there were slots.
+    static final int SLOTS = 10;
+    private static final String[][] CHAMPIONSHIPS = {{"championship", ".bin"}, {"championship2", ".bin"},
+            {"championship3", ".state"}, {"championship-md", ".state"}};
     private static final int[] CHAMPIONSHIP_SIZE = {0x100, 0x11C, 0, 0};  // 0: any
 
-    static File championship(Context c, int game) {
-        File f = new File(dir(c), CHAMPIONSHIPS[game]);
-        long n = f.length();
-        return n > 0 && (CHAMPIONSHIP_SIZE[game] == 0 || n == CHAMPIONSHIP_SIZE[game]) ? f : null;
+    static final class Slot {
+        int number;
+        File file;
+        String where;  // where the championship is, or null
+    }
+
+    private static File slotFile(Context c, int game, int slot) {
+        return new File(dir(c), CHAMPIONSHIPS[game][0] + (slot > 1 ? "-slot" + slot : "") + CHAMPIONSHIPS[game][1]);
+    }
+
+    // The last saved first.
+    static java.util.List<Slot> championships(Context c, int game) {
+        java.util.List<Slot> all = new java.util.ArrayList<>();
+        for (int i = 1; i <= SLOTS; i++) {
+            Slot s = new Slot();
+            s.number = i;
+            s.file = slotFile(c, game, i);
+            long n = s.file.length();
+            if (n == 0 || (CHAMPIONSHIP_SIZE[game] != 0 && n != CHAMPIONSHIP_SIZE[game])) continue;
+            s.where = where(c, game, s.file);
+            all.add(s);
+        }
+        java.util.Collections.sort(all, (a, b) -> Long.compare(b.file.lastModified(), a.file.lastModified()));
+        return all;
+    }
+
+    static void deleteChampionship(Slot s) {
+        s.file.delete();
+        info(s.file).delete();
+    }
+
+    // Beside a saved machine (Top Gear 3000, the Mega Drive game), what src/main.c says of it.
+    private static File info(File save) { return new File(save.getPath() + ".txt"); }
+
+    private static byte[] read(File f) throws IOException {
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] d = new byte[0x200];
+            int n = 0, r;
+            while (n < d.length && (r = in.read(d, n, d.length - n)) > 0) n += r;
+            return java.util.Arrays.copyOf(d, n);
+        }
+    }
+
+    // The country, the race and the level the championship is at. Top Gear's file is the game's
+    // memory from $1F00 (the course at $1F06, the level at $1F10); Top Gear 2's, from $1CD7 (the
+    // country at $1CE1, the race at $1CE5).
+    private static String where(Context c, int game, File save) {
+        try {
+            if (game == TG) {
+                byte[] d = read(save);
+                int course = d[0x06] & 31, level = d[0x10] & 0xFF;
+                String[] levels = c.getResources().getStringArray(R.array.tg_levels);
+                String s = race(c, R.array.tg_countries, course);
+                return level < levels.length ? s + " · " + levels[level] : s;
+            }
+            if (game == TG2) {
+                byte[] d = read(save);
+                return race(c, R.array.tg2_countries, (d[0x0A] & 15) * 4 + (d[0x0E] & 3));
+            }
+            String[] words = new String(read(info(save)), "US-ASCII").trim().split(" ");
+            int n = Integer.parseInt(words[1]);
+            if (game == MD_TG2) return race(c, R.array.tg2_countries, n & 63);
+            return n == 0 ? c.getString(R.string.slot_races_none) : c.getResources().getQuantityString(R.plurals.slot_races, n, n);
+        } catch (IOException | RuntimeException e) {
+            return null;  // one from before this was kept
+        }
+    }
+
+    private static String race(Context c, int countries, int course) {
+        return c.getString(R.string.slot_race, c.getResources().getStringArray(countries)[course / 4], course % 4 + 1);
     }
 
     static File rom(Context c, int game) { return new File(dir(c), FILES[game]); }

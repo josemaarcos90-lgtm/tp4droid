@@ -252,6 +252,7 @@ static void to_race(TgRegs* r, bool set_up) {
 
 // $8076: the title and main menus (both players' threads), then the race set up.
 static void menus(TgRegs* r) {
+  tg_port_checkpoint_fresh = true;
   Tg2RestoreStandings(r);
   title(r);
   regs(r);

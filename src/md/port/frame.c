@@ -174,6 +174,7 @@ void md_port_raceFrame(Md* md) {
     pl(md, A3(md, -0x602E), A[4]);
     pw(md, A3(md, -0x602A), 1);
     call(md, md_port_roadP2, 0x68B2);
+    if(md_port_view.smooth) md_port_roadBetweenP2(md);
     call(md, md_port_linesP2, 0x68B8);
     call(md, md_port_scrollsP2, 0x68BE);
     call(md, md_port_stripesP2, 0x68C4);

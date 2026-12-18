@@ -10,6 +10,10 @@ void Tg3TeletypePoint(TgRegs* r);
 void Tg3TeletypeStep(TgRegs* r);
 void Tg3RacePace(TgRegs* r);
 void Tg3RacePace2P(TgRegs* r);
+void Tg3IrqWaitTop(TgRegs* r);
+void Tg3IrqWaitFade(TgRegs* r);
+void Tg3IrqWaitBlank(TgRegs* r);
+void Tg3IrqWaitBottom(TgRegs* r);
 void Tg3TitleSprites(TgRegs* r);
 void Tg3TitleChar(TgRegs* r);
 void Tg3TitleLine(TgRegs* r);
@@ -135,6 +139,10 @@ const TgPortFunc tg3_port_funcs[] = {
   { 0x02F2B3, "RoadPieces", Tg3RoadPieces, TG_CALL_JSR, TG_MX_16, TG_MX_16, 0 },
   { 0x02F3D4, "RoadEdgesBottom", Tg3RoadEdgesBottom, TG_CALL_JSR, TG_MX_16, TG_MX_16, TG_DEAD_AXY_FLAGS },
   { 0x038989, "HorizonScroll", Tg3HorizonScroll, TG_CALL_JSR, TG_MX_16, TG_MX_16, 0 },
+  { 0x038A52, "IrqWaitTop", Tg3IrqWaitTop, TG_CALL_NONE, TG_MX_ANY, TG_MX_ANY, 0, 0, TG_NATIVE },
+  { 0x038A9E, "IrqWaitFade", Tg3IrqWaitFade, TG_CALL_NONE, TG_MX_ANY, TG_MX_ANY, 0, 0, TG_NATIVE },
+  { 0x038B5D, "IrqWaitBlank", Tg3IrqWaitBlank, TG_CALL_NONE, TG_MX_ANY, TG_MX_ANY, 0, 0, TG_NATIVE },
+  { 0x038C0F, "IrqWaitBottom", Tg3IrqWaitBottom, TG_CALL_NONE, TG_MX_ANY, TG_MX_ANY, 0, 0, TG_NATIVE },
   { 0x03CD70, "BuildRoadCarBottom", Tg3BuildRoadCarBottom, TG_CALL_JSL, TG_MX_16, TG_MX_16, 0 },
   { 0x03D1C1, "BuildRoadCarTop", Tg3BuildRoadCarTop, TG_CALL_JSL, TG_MX_16, TG_MX_16, 0 },
   { 0x03D612, "BuildRoadBottom", Tg3BuildRoadBottom, TG_CALL_JSL, TG_MX_16, TG_MX_16, 0 },

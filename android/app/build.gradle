@@ -4,6 +4,12 @@ plugins {
 
 // Android build of Top Gear PC: SDL's Java activity plus the game's CMake project
 // (the repository root), built for 64-bit ARM only.
+// The version comes from src/app_version.h, which the game's code uses too (the network
+// races need the same version on both devices).
+def appVersionFile = file('../../src/app_version.h').text
+def appVersionCode = (appVersionFile =~ /#define TG_APP_VERSION_CODE (\d+)/)[0][1].toInteger()
+def appVersionName = (appVersionFile =~ /#define TG_APP_VERSION "([^"]+)"/)[0][1]
+
 android {
     namespace = "org.libsdl.app"
     compileSdkVersion 35
@@ -12,8 +18,8 @@ android {
         applicationId "io.github.cricastrocoli.tp4droid"
         minSdkVersion 24
         targetSdkVersion 35
-        versionCode 5
-        versionName "1.0.4"
+        versionCode appVersionCode
+        versionName appVersionName
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_PLATFORM=android-24", "-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release"

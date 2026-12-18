@@ -4,7 +4,8 @@
 //               [--screenshot out.ppm] [--shots-every N --shots-dir DIR [--shots-from F]]
 //               [--expect-wram HEX] [--expect-frame HEX] [--coverage FILE] [--dump-wram FILE]
 //               [--trace-frame N [--trace-count K] --trace-out FILE] [--port off|verify|native]
-//               [--frame-hashes FILE] [--race-frames N] [--ghosts FILE] [--interp-steps K]
+//               [--frame-hashes FILE] [--race-frames N] [--ghosts FILE] [--best-times FILE]
+//               [--interp-steps K]
 //
 // Prints the SHA-256 of work RAM and of the final frame so runs can be compared.
 // With --expect-*, exits non-zero when a hash differs (used by the regression tests).
@@ -19,7 +20,11 @@
 // in-between pictures from the frame before (frameNNNNNN_k.ppm, k of K of the way).
 // --auto-save turns on Top Gear 2's auto-save and prints the password it keeps; --password2
 // gives it a kept password to start with.
+// --best-times turns on the course preview's own best times, loaded from FILE and saved back when
+// a better race is driven.
 // --ghosts loads ghost-car races from FILE and saves them back if a better race is driven.
+// --state-out writes the whole machine at the end, as the app saves Top Gear 3000's
+// championship (to load again with --resume).
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -88,9 +93,11 @@ int main(int argc, char** argv) {
   const char* expectFrame = NULL;
   const char* coveragePath = NULL;
   const char* dumpWram = NULL;
+  const char* stateOut = NULL;
   long watchWord = -1;  // print this WRAM word once a second
   const char* frameHashes = NULL;
   const char* ghostsPath = NULL;
+  const char* bestPath = NULL;
   int interpSteps = 0;
   const char* traceOut = NULL;
   long traceFrame = -1;
@@ -118,9 +125,11 @@ int main(int argc, char** argv) {
     else if(strcmp(argv[i], "--expect-frame") == 0 && next) expectFrame = argv[++i];
     else if(strcmp(argv[i], "--coverage") == 0 && next) coveragePath = argv[++i];
     else if(strcmp(argv[i], "--dump-wram") == 0 && next) dumpWram = argv[++i];
+    else if(strcmp(argv[i], "--state-out") == 0 && next) stateOut = argv[++i];
     else if(strcmp(argv[i], "--watch-word") == 0 && next) watchWord = strtol(argv[++i], NULL, 16);
     else if(strcmp(argv[i], "--frame-hashes") == 0 && next) frameHashes = argv[++i];
     else if(strcmp(argv[i], "--ghosts") == 0 && next) ghostsPath = argv[++i];
+    else if(strcmp(argv[i], "--best-times") == 0 && next) bestPath = argv[++i];
     else if(strcmp(argv[i], "--auto-save") == 0) tg2_autosave = true;
     else if(strcmp(argv[i], "--password2") == 0 && next) {  // the kept password, as 44 hex digits
       const char* hex = argv[++i];
@@ -187,6 +196,10 @@ int main(int argc, char** argv) {
     }
   }
   if(ghostsPath != NULL) tg_game_load_ghosts(game, ghostsPath);
+  if(bestPath != NULL) {
+    tg_game_load_best_times(game, bestPath);
+    tg_game_set_best_times(game, true, 0);
+  }
   if(interpSteps > 0) tg_game_set_interp(game, true);
   if(game == NULL) {
     fprintf(stderr, "failed to start game\n");
@@ -216,6 +229,11 @@ int main(int argc, char** argv) {
     }
   }
   if(getenv("TG_MUSIC_KEEP")) tg_game_set_music_keep(game, true);  // the music-under-effects option
+  if(getenv("TG_CAMERA")) tg_game_set_camera_smoothing(game, atoi(getenv("TG_CAMERA")) != 0);  // hills move the horizon gently
+  // TG_SOLO=1 or 2: 2-player races show only that player's view ("1i", "2i": and the other's, small).
+  // TG_NET=1: as in a network race (tg_port_net).
+  if(getenv("TG_NET")) tg_port_net = true;
+  if(getenv("TG_SOLO")) tg_game_set_solo_view(game, atoi(getenv("TG_SOLO")), strchr(getenv("TG_SOLO"), 'i') != NULL);
   if(getenv("TG_LANG")) tg_port_lang = (uint8_t) atoi(getenv("TG_LANG"));  // 1: the menus in Portuguese
   long langFrom = getenv("TG_LANG_FROM") ? strtol(getenv("TG_LANG_FROM"), NULL, 10) : -1;
   // TG_SERIAL=1: draw on one core (to compare with two).
@@ -315,6 +333,12 @@ int main(int argc, char** argv) {
       if(t) necdsp_trace = frame == atol(t);
     }
     tg_game_run_frame(game);
+    if(tg_port_checkpoint_fresh) {  // at the title (said once each time it is come back to)
+      static long last = -1000;
+      if(frame - last > 1) printf("frame %ld title\n", frame);
+      last = frame;
+      tg_port_checkpoint_fresh = false;
+    }
     if(tg_port_checkpoint_over) {  // (every step of Top Gear 3000's ending text says so: once is enough)
       tg_port_checkpoint_over = false;
       static bool told;
@@ -339,6 +363,14 @@ int main(int argc, char** argv) {
       if(f) fclose(f);
     }
     if(wav) { int16_t a[534 * 2]; tg_game_get_samples(game, a, 534); fwrite(a, 2, 534 * 2, wav); }
+    if(getenv("TG_RUMBLE_DUMP")) {  // controller rumble, Top Gear 2 and 3000: each player's knocks, nitro bursts and skidding updates so far
+      static FILE* out;
+      static uint32_t was[6];
+      uint32_t now[6] = {tg2_rumble_bump[0], tg2_rumble_bump[1], tg2_rumble_nitro[0], tg2_rumble_nitro[1], tg2_rumble_skid[0], tg2_rumble_skid[1]};
+      if(out == NULL) out = fopen(getenv("TG_RUMBLE_DUMP"), "w");
+      if(out && memcmp(was, now, sizeof was)) fprintf(out, "%ld %u %u %u %u %u %u\n", frame, now[0], now[1], now[2], now[3], now[4], now[5]);
+      memcpy(was, now, sizeof was);
+    }
     if(getenv("TG_REAR_DUMP")) {
       // Developer's aid (Top Gear): at each race update, the frame, the length of a lap, the
       // players' records and each car's id, distance and side, for studying the rear warning.
@@ -398,13 +430,62 @@ int main(int argc, char** argv) {
       }
       fprintf(hashes, "%016llx\n", (unsigned long long) h);
     }
+    // TG_INTERP_SCORE=K: the pictures a display K times the game's rate shows (t = 1/K .. 1,
+    // from --shots-from on), each checked against the one before and the one after: a picture
+    // that differs from both by far more than they differ from each other flashes. Prints
+    // "flash FRAME K PIXELS" for those (TG_INTERP_SCORE_MIN pixels, 300 by default).
+    if(getenv("TG_INTERP_SCORE") && interpSteps > 0 && frame + 1 >= shotsFrom) {
+      static uint32_t* seq[3];
+      static long seqFrame[3];
+      static int seqK[3], have;
+      int K = atoi(getenv("TG_INTERP_SCORE"));
+      long least = getenv("TG_INTERP_SCORE_MIN") ? atol(getenv("TG_INTERP_SCORE_MIN")) : 300;
+      size_t n = (size_t) TG_FB_WIDTH * TG_FB_HEIGHT;
+      for(int k = 1; k <= K; k++) {
+        tg_game_interp(game, (float) k / K);  // the frame itself when there is no picture before
+        tg_game_get_pixels(game, pixels);
+        if(seq[0] == NULL) for(int i = 0; i < 3; i++) seq[i] = malloc(n * 4);
+        uint32_t* t = seq[0];
+        seq[0] = seq[1], seq[1] = seq[2], seq[2] = t;
+        seqFrame[0] = seqFrame[1], seqFrame[1] = seqFrame[2], seqFrame[2] = frame + 1;
+        seqK[0] = seqK[1], seqK[1] = seqK[2], seqK[2] = k;
+        memcpy(seq[2], pixels, n * 4);
+        if(getenv("TG_INTERP_SCORE_DIR")) {
+          char path[1024];
+          snprintf(path, sizeof(path), "%s/frame%06ld_s%d.ppm", getenv("TG_INTERP_SCORE_DIR"), frame + 1, k);
+          writePpm(path, pixels);
+        }
+        if(++have < 3) continue;
+        long ab = 0, bc = 0, ac = 0;
+        for(size_t j = 0; j < n; j++) {
+          ab += seq[0][j] != seq[1][j];
+          bc += seq[1][j] != seq[2][j];
+          ac += seq[0][j] != seq[2][j];
+        }
+        long score = (ab < bc ? ab : bc) - ac;
+        if(score >= least) printf("flash %ld %d %ld (ab %ld bc %ld ac %ld)\n", seqFrame[1], seqK[1], score, ab, bc, ac);
+      }
+    }
     if(shotsEvery > 0 && shotsDir && frame + 1 >= shotsFrom && (frame + 1) % shotsEvery == 0) {
       char path[1024];
       snprintf(path, sizeof(path), "%s/frame%06ld.ppm", shotsDir, frame + 1);
       tg_game_get_pixels(game, pixels);
       writePpm(path, pixels);
+      const uint32_t* inset = tg_game_inset_pixels(game);
+      if(inset) {
+        snprintf(path, sizeof(path), "%s/frame%06ld_inset.ppm", shotsDir, frame + 1);
+        FILE* f = fopen(path, "wb");
+        if(f) {
+          fprintf(f, "P6\n%d %d\n255\n", TG_INSET_W, TG_INSET_H);
+          for(int j = 0; j < TG_INSET_W * TG_INSET_H; j++) {
+            uint8_t rgb[3] = {(uint8_t) (inset[j] >> 16), (uint8_t) (inset[j] >> 8), (uint8_t) inset[j]};
+            fwrite(rgb, 1, 3, f);
+          }
+          fclose(f);
+        }
+      }
       for(int k = 1; k < interpSteps; k++) {
-        if(!tg_game_interp(game, (float) k / interpSteps)) break;
+        if(!tg_game_interp(game, getenv("TG_INTERP_T") ? (float) atof(getenv("TG_INTERP_T")) : (float) k / interpSteps)) break;
         snprintf(path, sizeof(path), "%s/frame%06ld_%d.ppm", shotsDir, frame + 1, k);
         tg_game_get_pixels(game, pixels);
         writePpm(path, pixels);
@@ -416,6 +497,10 @@ int main(int argc, char** argv) {
   tg_game_get_pixels(game, pixels);
   if(screenshot) writePpm(screenshot, pixels);
   if(getenv("TG_PPU_DUMP")) tg_game_dump_lines(game, stdout);
+  if(getenv("TG_OBJ_SPLIT")) {  // high frame rate: objects whose pieces were two objects apart (ppu_full.c)
+    extern int ppu_objSplit;
+    printf("obj split %d\n", ppu_objSplit);
+  }
   if(dumpPpu) tg_game_dump_ppu(game, dumpPpu);
   if(getenv("TG_ARAM_DUMP")) {  // the sound chip's RAM at the end
     FILE* f = fopen(getenv("TG_ARAM_DUMP"), "wb");
@@ -425,6 +510,15 @@ int main(int argc, char** argv) {
     FILE* f = fopen(dumpWram, "wb");
     if(f == NULL || fwrite(tg_game_wram(game), 1, 0x20000, f) != 0x20000) fprintf(stderr, "cannot write %s\n", dumpWram);
     if(f) fclose(f);
+  }
+  if(stateOut) {
+    int size = tg_game_save_state(game, NULL);
+    uint8_t* data = size > 0 ? malloc((size_t) size) : NULL;
+    FILE* f = data ? fopen(stateOut, "wb") : NULL;
+    if(f) tg_game_save_state(game, data);
+    if(f == NULL || fwrite(data, 1, (size_t) size, f) != (size_t) size) fprintf(stderr, "cannot write %s\n", stateOut);
+    if(f) fclose(f);
+    free(data);
   }
 
   printf("frames %ld\n", frames);
@@ -441,6 +535,7 @@ int main(int argc, char** argv) {
   }
   free(pixels);
   if(ghostsPath != NULL && tg_game_ghosts_changed(game)) tg_game_save_ghosts(game, ghostsPath);
+  if(bestPath != NULL && tg_game_best_times_changed(game)) tg_game_save_best_times(game, bestPath);
   if(tg2_password_changed) {  // --auto-save: the Top Gear 2 password it kept
     printf("auto-save password:");
     for(int i = 0; i < TG2_PASSWORD_LETTERS; i++) printf(" %02x", tg2_saved_password[i]);

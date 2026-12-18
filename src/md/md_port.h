@@ -98,6 +98,10 @@ bool md_port_take_declined(void);
 // in md->cpu. Translated routines reached inside run as the original. Interrupts are held
 // off and no time passes meanwhile (the C code around it takes none either).
 void md_port_call(Md* md, uint32_t target, uint32_t ret);
+// Not the game's: called before every instruction md_port_call runs, and at the entry of the
+// C object loop (md_race_objectLoop), as the 68000 would reach $00B5D8. NULL but while
+// md_tg2.c builds a picture on a copy of the machine (a race for two, drawn from its state).
+extern void (*md_port_watch)(Md* md);
 
 // 68000-style helpers for translated code.
 static inline uint16_t md_lo(uint32_t v) { return (uint16_t) v; }

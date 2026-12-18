@@ -141,6 +141,21 @@ final class GameMenu extends FrameLayout {
         TextView brand = text(str(R.string.app_name).toUpperCase(java.util.Locale.ROOT), 13, ACCENT, true);
         brand.setLetterSpacing(0.15f);
         head.addView(brand);
+        // A back arrow for touch, as on the launcher's pages; it goes when a controller is connected.
+        if (!controllerConnected()) {
+            TextView back = text("◀", 17, ACCENT, true);
+            back.setGravity(Gravity.CENTER);
+            back.setIncludeFontPadding(false);
+            GradientDrawable ring = new GradientDrawable();
+            ring.setShape(GradientDrawable.OVAL);
+            ring.setColor(CARD);
+            ring.setStroke(dp(2), ACCENT);
+            back.setBackground(ring);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(44), dp(44));
+            blp.leftMargin = dp(14);
+            back.setOnClickListener(v -> close(RESUME));
+            head.addView(back, blp);
+        }
         head.setPadding(dp(22), dp(14), dp(22), dp(8));
         panel.addView(head);
         LinearLayout tabs = new LinearLayout(getContext());
@@ -205,13 +220,27 @@ final class GameMenu extends FrameLayout {
             public String text() { return str(on("speed_bottom") ? R.string.pos_bottom : R.string.pos_top); }
             public void step(int s) { put("speed_bottom", on("speed_bottom") ? 0 : 1); }
         });
+        // "Câmera suave" is off and hidden in 1.1 (decision of 2026-12-18: visual glitches in
+        // Top Gear 1); it comes back once tuned (Prefs.CAMERA_SMOOTHING).
+        if (Prefs.CAMERA_SMOOTHING) toggle(list, R.string.setting_camera, R.string.setting_camera_desc, "camera_smoothing");
         toggle(list, R.string.setting_side, R.string.setting_side_desc, "side_by_side");
+        option(list, R.string.setting_netview, R.string.setting_netview_desc, "net_own_view", new Opt() {
+            final int[] names = {R.string.netview_both, R.string.netview_own, R.string.netview_inset};
+            int cur() { return !on("net_own_view") ? 0 : on("net_window") ? 2 : 1; }
+            public String text() { return str(names[cur()]); }
+            public void step(int s) {
+                int v = ((cur() + s) % 3 + 3) % 3;
+                put("net_own_view", v > 0 ? 1 : 0);
+                put("net_window", v == 2 ? 1 : 0);
+            }
+        });
 
         section(list, R.string.section_assists);
         toggle(list, R.string.setting_laps, R.string.setting_laps_desc, "lap_counter");
         toggle(list, R.string.setting_rival, R.string.setting_rival_desc, "rival_highlight");
         toggle(list, R.string.setting_rear, R.string.setting_rear_desc, "rear_warning");
         toggle(list, R.string.setting_ghost, R.string.setting_ghost_desc, "ghost");
+        toggle(list, R.string.setting_best, R.string.setting_best_desc, "best_times");
 
         section(list, R.string.controls);
         toggle(list, R.string.setting_modern, R.string.setting_modern_desc, "modern_controls");
@@ -492,6 +521,19 @@ final class GameMenu extends FrameLayout {
         });
     }
 
+    private boolean controllerConnected() {
+        android.hardware.input.InputManager im =
+                (android.hardware.input.InputManager) getContext().getSystemService(Context.INPUT_SERVICE);
+        for (int id : im.getInputDeviceIds()) {
+            android.view.InputDevice d = im.getInputDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            int src = d.getSources();
+            if ((src & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                    || (src & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK) return true;
+        }
+        return false;
+    }
+
     private void close(int action) {
         setVisibility(GONE);
         removeAllViews();
@@ -524,7 +566,8 @@ final class GameMenu extends FrameLayout {
         if (what == 2) {
             title = str(R.string.net_ended);
             int[] errors = {R.string.net_err_lost, R.string.net_err_socket, R.string.net_err_port, R.string.net_err_address,
-                    R.string.net_err_no_answer, R.string.net_err_lost, R.string.net_err_drift, R.string.net_err_game};
+                    R.string.net_err_no_answer, R.string.net_err_lost, R.string.net_err_drift, R.string.net_err_game,
+                    R.string.net_err_old_here, R.string.net_err_old_there};
             desc = str(errors[error >= 0 && error < errors.length ? error : 0]);
         } else if (player == 2) {
             title = str(R.string.net_connecting);

@@ -20,6 +20,8 @@ typedef struct Half {
   uint16_t flat, lift;  // the horizon line when the camera is level, and its offset
   uint16_t sky0, sky1, sky2;  // the background scroll's constants (sky_scroll)
   uint16_t top;       // where the line table's start goes
+  bool p1List;        // the segment list at player 1's place (the 1-player view of player 2,
+                      // whose list is longer than player 2's room: solo_view.c)
 } Half;
 static const Half kHalf1P = { false, 0x0060, 0x00E0, 0x1000, 0x003C, 0x0044, 0x035F, 0x039B, 0x0090, 0x015E };
 static const Half kHalfP1 = { false, 0x03EC, 0x0068, 0x0800, 0x003B, 0x0045, 0x03D3, 0x040E, 0x0104, 0x015E };
@@ -51,7 +53,7 @@ static void zbs(uint8_t o, uint8_t v) { g_ram[DPB + g_dp[o]] = v; }
 static uint16_t ad(uint16_t a) {
   if(!g_h->p2) return a;
   if(a >= 0x9000 && a < 0x9400) return (uint16_t) (a + 0x400);
-  if(a >= 0xBE80 && a < 0xBFA0) return (uint16_t) (a + 0x120);
+  if(a >= 0xBE80 && a < 0xBFA0 && !g_h->p1List) return (uint16_t) (a + 0x120);
   return a;
 }
 static uint16_t w(uint16_t adr) { return ram16(ad(adr)); }
@@ -377,7 +379,8 @@ static void sky_lists(TgRegs* r) {
     x = hdma_entry(x, a, z(0x88), z(0x88));
     y = hdma_repeat(y, a, (uint16_t) ((z(0xDA) << 2) + 0x9C40));
   }
-  if((a = z(0xDE)) != 0) y = hdma_entry(y, a, 0x0238, 0x0238);
+  uint16_t band = g_h->p2 ? 0x0274 : 0x0238;  // player 2's (the 1-player view of a 2-player race: solo_view.c)
+  if((a = z(0xDE)) != 0) y = hdma_entry(y, a, band, band);
   if((a = z(0xDC)) != 0) y = hdma_repeat(y, a, 0x9C40);
   zs(0x8E, y);
   y = z(0x10);
@@ -656,9 +659,27 @@ static bool build(TgRegs* r) {
   }
 }
 
+static void build_1p(TgRegs* r);
+
 // $08:CB74.
 void Tg2BuildRoad(TgRegs* r) {
   set_half(&kHalf1P);
+  build_1p(r);
+}
+
+// The 1-player road for player p (0 or 1) of a 2-player race, on a copy of the state
+// (solo_view.c): the one-player screen's geometry on that player's variables.
+void tg2_solo_road(TgRegs* r, int p) {
+  static Half h;
+  h = kHalf1P;
+  h.p2 = p == 1;
+  h.top = p ? kHalfP2.top : kHalfP1.top; h.p1List = true;
+  set_half(&h);
+  build_1p(r);
+  set_half(&kHalf1P);
+}
+
+static void build_1p(TgRegs* r) {
   // Two sets of tables (double-buffered by $84's sign).
   if(!(z(0x84) & 0x8000)) {
     zs(0x8E, 0x9FFF);

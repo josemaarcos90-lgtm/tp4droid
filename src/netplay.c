@@ -1,4 +1,5 @@
 #include "netplay.h"
+#include "app_version.h"
 #include "rom.h"
 
 #include <stdio.h>
@@ -248,10 +249,25 @@ static void checkHash(uint32_t frame) {
   }
 }
 
-// What a guest's join says the race runs like: both copies must work it out the same way.
-// Top Gear 2's smooth motion changed in 1.0.2 (the nitro, the bends, the bumps), so a
-// copy from before would drift apart: the two refuse each other. The other games are the same.
-static int raceVersion(int game) { return game == TG_GAME_TOPGEAR2 ? 2 : 1; }
+// The join, "TP4D-JOIN <join> <game> <app version code>". Up to 1.0.x it was "TP4D-JOIN
+// <race> <game>": a number for how the game's race ran (2 for both Top Gear 2s, 1 for the rest),
+// the only thing the host compared. From 1.1 both devices must have the same TP4Droid, since any
+// release may change how a race runs (and the two copies would drift apart): the join carries
+// the app's version code. 3 is a number no older host takes, so an older host turns a newer guest
+// away with a bare "TP4D-NO"; a newer host answers "TP4D-NO <its code> <its game>", and each side
+// says which device needs the update.
+enum { kJoinVersion = 3 };
+
+static const char kOldThere[] = "The other device has an older version of TP4Droid. Update it and try again.";
+static const char kOldHere[] = "This device has an older version of TP4Droid than the other one. Update it and try again.";
+
+// The refusal goes three times: after it the host may stop listening, and a lost one would
+// leave the guest waiting for nothing.
+static void refuse(const struct sockaddr_in* to, bool bare) {
+  char no[48];
+  int len = bare ? snprintf(no, sizeof(no), "TP4D-NO") : snprintf(no, sizeof(no), "TP4D-NO %d %d", TG_APP_VERSION_CODE, net.game);
+  for(int k = 0; k < 3; k++) sendTo(to, no, (size_t) len);
+}
 
 static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from) {
   char text[kPacketMax + 1];
@@ -281,17 +297,28 @@ static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from)
   }
   memcpy(text, p, n);
   text[n] = 0;
-  int version = 0, game = -1;
+  int version = 0, game = -1, code = 0;
   if(net.host && net.state == NET_WAITING && strncmp(text, "TP4D-SEEK 1", 11) == 0) {
     char b[128];
     int len = beacon(b, sizeof(b));
     sendTo(from, b, (size_t) len);
     return;
   }
-  if(net.host && sscanf(text, "TP4D-JOIN %d %d", &version, &game) == 2) {
-    if(game != net.game || version != raceVersion(game)) {
-      const char* no = "TP4D-NO";
-      sendTo(from, no, strlen(no));
+  int got = net.host ? sscanf(text, "TP4D-JOIN %d %d %d", &version, &game, &code) : 0;
+  if(got >= 2) {
+    if(version != kJoinVersion || got < 3) {
+      // A TP4Droid from before 1.1: a bare refusal, which it shows as "update both".
+      refuse(from, true);
+      if(!net.havePeer && net.state == NET_WAITING) fail(NET_ERR_OLD_THERE, kOldThere);
+      return;
+    }
+    if(code != TG_APP_VERSION_CODE) {
+      refuse(from, false);
+      if(!net.havePeer && net.state == NET_WAITING) fail(code < TG_APP_VERSION_CODE ? NET_ERR_OLD_THERE : NET_ERR_OLD_HERE, code < TG_APP_VERSION_CODE ? kOldThere : kOldHere);
+      return;
+    }
+    if(game != net.game) {
+      refuse(from, false);  // the host keeps waiting for the right game
       return;
     }
     if(!net.havePeer) {
@@ -315,8 +342,12 @@ static void received(const uint8_t* p, size_t n, const struct sockaddr_in* from)
     snprintf(net.message, sizeof(net.message), "Connected");
     return;
   }
-  if(!net.host && strcmp(text, "TP4D-NO") == 0) {
-    fail(NET_ERR_GAME, "The other device is playing a different game, or has another version of TP4Droid. Update both and try again.");
+  if(!net.host && net.state == NET_WAITING && strncmp(text, "TP4D-NO", 7) == 0) {
+    int theirCode = 0, theirGame = -1;
+    if(sscanf(text, "TP4D-NO %d %d", &theirCode, &theirGame) < 2) fail(NET_ERR_OLD_THERE, kOldThere);  // a host from before 1.1
+    else if(theirCode > TG_APP_VERSION_CODE) fail(NET_ERR_OLD_HERE, kOldHere);
+    else if(theirCode < TG_APP_VERSION_CODE) fail(NET_ERR_OLD_THERE, kOldThere);
+    else fail(NET_ERR_GAME, "The other device is playing a different game.");
   }
 }
 
@@ -342,7 +373,7 @@ NetState net_poll(void) {
     } else {
       if(t - net.lastHello > 0.2) {
         char b[64];
-        int len = snprintf(b, sizeof(b), "TP4D-JOIN %d %d", raceVersion(net.game), net.game);
+        int len = snprintf(b, sizeof(b), "TP4D-JOIN %d %d %d", kJoinVersion, net.game, TG_APP_VERSION_CODE);
         sendTo(&net.peer, b, (size_t) len);
         net.lastHello = t;
       }

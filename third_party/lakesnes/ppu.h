@@ -6,6 +6,8 @@
 #include <stdbool.h>
 
 typedef struct Ppu Ppu;
+struct PpuSoloRow;
+struct PpuSoloObjs;
 
 #include <stdio.h>
 
@@ -37,6 +39,25 @@ typedef struct Layer {
 #define PPU_LINE_BUF (256 + 2 * PPU_WIDE_MAX)
 #define PPU_OBJX(x) ((x) + PPU_WIDE_MAX)
 
+// Top Gear port: widescreen has room for more sprites than the SNES's 128 (Top Gear 3000,
+// whose race objects come from the DSP-4 chip and fill the 128 on the wider screen). The
+// port keeps the pieces past the 128th of each sprite list (PpuObjExtra); when the game sends
+// that list to OAM, they follow its 128 entries, from entry 128 on. They are race objects
+// only (never the HUD), and only wide lines show them.
+#define PPU_EXTRA_OBJS 128
+#define PPU_OBJS (128 + PPU_EXTRA_OBJS)
+#define PPU_EXTRA_LISTS 4
+typedef struct PpuObjExtra {
+  uint16_t at;  // the low RAM address of the list's first entry (0: none)
+  uint16_t n;
+  uint16_t oam[PPU_EXTRA_OBJS * 2];  // as OAM's low table: x | y << 8, then tile and flags
+  uint8_t high[PPU_EXTRA_OBJS];      // as OAM's high table: x bit 8 | size << 1
+  int16_t ground[PPU_EXTRA_OBJS];
+  uint8_t flag[PPU_EXTRA_OBJS];
+  uint16_t ident[PPU_EXTRA_OBJS];
+  int16_t anchorX[PPU_EXTRA_OBJS], anchorY[PPU_EXTRA_OBJS];
+} PpuObjExtra;
+
 typedef struct WindowLayer {
   bool window1enabled;
   bool window2enabled;
@@ -60,8 +81,8 @@ struct Ppu {
   bool cgramSecondWrite;
   uint8_t cgramBuffer;
   // oam access
-  uint16_t oam[0x100];
-  uint8_t highOam[0x20];
+  uint16_t oam[0x100 + PPU_EXTRA_OBJS * 2];  // Top Gear port: the entries from 128 on are the extra ones
+  uint8_t highOam[0x20 + PPU_EXTRA_OBJS / 4];
   uint8_t oamAdr;
   uint8_t oamAdrWritten;
   bool oamInHigh;
@@ -73,13 +94,14 @@ struct Ppu {
   uint16_t objTileAdr1;
   uint16_t objTileAdr2;
   uint8_t objSize;
-  int16_t objGround[128];  // Top Gear port: the line each entry's object stands on, or PPU_NO_GROUND
-  uint8_t objFlag[128];    // Top Gear port: PPU_OBJ_GHOST: drawn see-through; PPU_OBJ_LEFT
+  int16_t objGround[PPU_OBJS];  // Top Gear port: the line each entry's object stands on, or PPU_NO_GROUND
+  uint8_t objFlag[PPU_OBJS];    // Top Gear port: PPU_OBJ_GHOST: drawn see-through; PPU_OBJ_LEFT
+  uint8_t objExtras;            // Top Gear port: how many entries from 128 on are in use (widescreen)
   // Top Gear port, high frame rate: which object each entry belongs to (0: none) and that
   // object's position, so in-between frames can move it; and the line's road depth (track
   // units x 8 ahead of the camera, PPU_NO_DEPTH off the road) and camera position.
-  uint16_t objIdent[128];
-  int16_t objAnchorX[128], objAnchorY[128];
+  uint16_t objIdent[PPU_OBJS];
+  int16_t objAnchorX[PPU_OBJS], objAnchorY[PPU_OBJS];
   int16_t lineDepth;
   uint16_t lineCam;
   bool timeOver;
@@ -159,21 +181,41 @@ struct Ppu {
   const uint16_t* objIdents;  // the same for objIdent, objAnchorX and objAnchorY
   const int16_t* objAnchorXs;
   const int16_t* objAnchorYs;
+  const PpuObjExtra* objExtra;  // PPU_EXTRA_LISTS of them, or NULL
   const int16_t* lineDepths;  // by low RAM address of a line's BG3 scroll entry
   const uint16_t* lineCams;
   bool interp;                // keep the last two race frames for ppu_interpCompose
   bool interpSpans;           // ... the last two pictures, which last several frames (PPU_NEW_PICTURE)
+  const bool* twoViews;       // interpSpans: the race shows two players' views (Top Gear 3000)
   uint8_t* raceFrame;
+  // viewLow with PPU_SOLO (Top Gear 3000, one player's view of a 2-player race): the rows of
+  // the 1-player view above the half, worked out by the game's code (port3/solo_view.c).
+  // Fills rows 0 to SCREEN_LINES - 1 of the picture the half shows: the one sent with this
+  // OAM, else the one whose rows 116 to 219 have this scroll (BG1 h, v, BG2 h, v each: the
+  // half's rows); false when there is none. objs: that view's sprites (its whole list, the
+  // objects whole up to the view's top).
+  bool (*soloRows)(const uint16_t* half, const uint16_t* oam, int player, struct PpuSoloRow* rows, struct PpuSoloObjs* objs);
   struct PpuFullView* full;
   uint8_t fullArmed;   // this frame's flags, latched at the last vblank
+  uint8_t fullShown;   // the flags of the frame on show (0 when it was not redrawn)
   bool fullComposing;
   bool fullSkipDraw;   // the last race frame was redrawn: this one's lines need not be drawn as they come
-  int16_t objShift[128];      // while composing: how far each entry moves down
+  int16_t objShift[PPU_OBJS];  // while composing: how far each entry moves down
   bool hudMapTop;              // full view: the map stays at the top left
   bool hudStay;                // full view: the HUD keeps its rows (Top Gear 2 draws it over the view)
   bool hudSpeedBottom;         // full view: the speedometer and timer go to the bottom right
   float roadScale;            // full view: how much taller the road is drawn (0: 1.3, horizon low as in the original)
   int wideMargin;             // widescreen: extra pixels on each side (0: off)
+  bool camSmooth;             // hills move the horizon gently (camera smoothing, ppu_full.c)
+  // Frames with PPU_HILLS: the row where the road starts on level ground, and the line the
+  // player's car stands on, which stays put.
+  int16_t tallRow, tallAnchor;
+  bool objGroundOrder;        // objGround is the object's place in the game's list (Top Gear 3000), not its line
+  uint8_t soloKind;           // soloRows' rows: 0 Top Gear 3000's (scroll, colours, mode), 2 Top Gear 2's (register writes)
+  bool soloInset;             // PPU_SOLO: the other view too, into insetBuffer (XRGB, PPU_INSET_W x PPU_INSET_H)
+  int16_t insetX0, insetX1, insetY1;  // where it is shown over the picture (game pixels, its bottom row): race messages keep clear
+  bool insetShown;            // ... drawn for the frame on show
+  uint32_t* insetBuffer;
   uint32_t* wideBuffer;       // the wide picture, XRGB, (256 + 2 * wideMargin) x 224
   // The line being drawn: pixels lineLeft to lineRight - 1, into lineOut when set (else
   // pixelBuffer); hudMargin moves the HUD's sides out by that much.
@@ -185,6 +227,7 @@ struct Ppu {
   uint8_t hudLayer;     // the BG layer the HUD is on (Top Gear 3000: BG3)
   uint8_t winEdge;      // wide lines take the windows from this far inside the old edges
   bool hudMsgScaled;  // full view: race messages keep their place, scaled to the screen
+  bool viewLow;  // PPU_SOLO: the half's road is as tall as the full screen's (Top Gear 3000), so the view only moves down, with more sky above
   int16_t hudLeft, hudRight;  // widescreen: HUD parts centred left of hudLeft move left, from hudRight on right
   const uint16_t* hudRowH;
   const uint16_t* hudRowV;
@@ -211,12 +254,54 @@ struct Ppu {
   uint16_t fastPixel[2][PPU_LINE_BUF];
 };
 
+// A row of the 1-player view (soloRows): BG1 and BG2's scroll, the road's colours (CGRAM
+// $21-$24 and $31-$34) and BGMODE, as the game's raster splits set them.
+#define PPU_SOLO_WRITES 32
+#define PPU_SOLO_NO_WIDE (-32767)
+typedef struct PpuSoloRow {
+  uint16_t h[2], v[2];
+  uint16_t farColour[4], nearColour[4];
+  uint8_t mode;
+  uint8_t hills;  // bit l: layer l's h is the hills' (the game sets it later in the frame)
+  uint8_t have;   // PPU_SOLO_FAR, _NEAR, _MODE: set by a split above (else as the frame starts)
+  uint8_t used;   // the row is in the view
+  // Top Gear 2 (soloKind 2): the register writes the 1-player frame makes before drawing the
+  // row (HDMA and raster splits), in order.
+  uint8_t writes;
+  uint8_t wAdr[PPU_SOLO_WRITES], wVal[PPU_SOLO_WRITES];
+  uint16_t wFrom[PPU_SOLO_WRITES];  // ... the work RAM byte HDMA sends it from (0: none)
+  int16_t wWide[PPU_SOLO_WRITES];   // ... a window edge's place on the wider screen, as the
+                                    // game marked that byte (PPU_SOLO_NO_WIDE: none)
+} PpuSoloRow;
+// ... and its sprites, as the PPU's object fields would have them with its list sent to OAM.
+typedef struct PpuSoloObjs {
+  uint16_t oam[0x100 + PPU_EXTRA_OBJS * 2];
+  uint8_t highOam[0x20 + PPU_EXTRA_OBJS / 4];
+  int16_t objGround[PPU_OBJS];
+  uint8_t objFlag[PPU_OBJS];
+  uint16_t objIdent[PPU_OBJS];
+  int16_t objAnchorX[PPU_OBJS], objAnchorY[PPU_OBJS];
+  uint8_t objExtras;
+  // Top Gear 2: the register writes the 1-player frame makes before its first row.
+  uint8_t writes;
+  uint8_t wAdr[PPU_SOLO_WRITES], wVal[PPU_SOLO_WRITES];
+} PpuSoloObjs;
+#define PPU_SOLO_FAR 1
+#define PPU_SOLO_NEAR 2
+#define PPU_SOLO_MODE 4
+
 #define PPU_RACE_FRAME 1
 #define PPU_FULL_VIEW 2
 #define PPU_SIDE_BY_SIDE 4  // 2 players: the two views side by side, each full height
 #define PPU_PIT_TOP 8       // the top view shows the pit stop scene (widescreen: nothing past its sides)
 #define PPU_PIT_BOTTOM 16   // the same for the bottom view
 #define PPU_NEW_PICTURE 32  // with interpSpans: the game's picture changed this frame
+#define PPU_SOLO 64         // 2 players, only one's view: the whole screen with PPU_FULL_VIEW, else half of it, in the middle
+#define PPU_SOLO_BOTTOM 128 // ... the bottom one's (else the top one's)
+#define PPU_HILLS 128       // without PPU_SOLO: a 1-player race frame of Top Gear 2 / 3000 with smoothed hills (tallRow)
+
+#define PPU_INSET_W 256     // soloInset: the other view as the game draws it
+#define PPU_INSET_H 104
 
 #define PPU_NO_GROUND (-32768)
 #define PPU_NO_DEPTH (-32767)  // a line's scroll entry off the road
@@ -224,6 +309,8 @@ struct Ppu {
 #define PPU_OBJ_GHOST 1
 #define PPU_OBJ_BLANK 4  // an entry the game parks past the right edge to fill a line's sprite limit
 #define PPU_OBJ_LEFT 2   // the entry's object is left of centre: x past 255 wraps to the left
+#define PPU_OBJ_FLAT 8     // the entry's object lies flat on the road (smoothed hills stretch it with the road)
+#define PPU_OBJ_LIFTED 16  // the entry's object floats above the next object in the list, its shadow
 #define PPU_GHOST_ALPHA 0.45f
 
 enum { ppu_pixelOutputFormatXBGR = 0, ppu_pixelOutputFormatBGRX = 1 };
@@ -251,9 +338,15 @@ void ppu_tagLine(Ppu* ppu, uint8_t bank, uint16_t adr);
 // High frame rate: redraws the last race frame as it would look t (0-1) of a frame after
 // the one before it. False when there are not two race frames to go between.
 bool ppu_interpCompose(Ppu* ppu, float t);
+// hudLine's pixels: column, row << 9, and whether a window hides it on each screen.
+enum { PPU_HUD_MAIN_HIDDEN = 1 << 20, PPU_HUD_SUB_HIDDEN = 1 << 21 };
+int32_t ppu_hudWindows(Ppu* ppu, int x);
 int ppu_fullMapRow(Ppu* ppu, int row);
 int ppu_fullViewOff(Ppu* ppu);
 int ppu_objSize(Ppu* ppu, int i);
+// Top Gear port: the OAM entries in use, the extra ones included.
+static inline int ppu_objCount(const Ppu* ppu) { return 128 + ppu->objExtras; }
 bool ppu_bgOpaque(Ppu* ppu, int layer, int x, int line);
+int ppu_bgPixel(Ppu* ppu, int layer, int x, int line);
 
 #endif

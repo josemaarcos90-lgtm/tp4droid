@@ -4,9 +4,13 @@
 // $01:8487 draws a bar A pixels long centred on X at height Y: a left end piece ($20F6),
 // middle pieces ($20F7) every 8 pixels, and a right end ($60F6, the left end flipped).
 // The chip answers each piece with the sprites to show, collected after $84 in the sprite
-// buffer at $1574 up to the limit in $1A.
+// buffer at $1574 up to the limit in $1A (widescreen: then in the extra entries, dsp_objects.c).
 
 #include "../port/port.h"
+
+bool tg3_extra_on(void);  // dsp_objects.c
+bool tg3_extra_begin(void);
+bool tg3_extra_piece(uint16_t pos, uint16_t tile);
 
 static uint16_t z(const TgRegs* r, uint8_t o) { return ram16((uint16_t) (r->d + o)); }
 static void zs(const TgRegs* r, uint8_t o, uint16_t v) { ram16_set((uint16_t) (r->d + o), v); }
@@ -26,11 +30,17 @@ static bool piece(TgRegs* r, uint16_t tile, uint16_t* y) {
   dput(z(r, 0x16));
   dwait();
   while(dget() != 0) {
+    if(tg3_extra_on()) {  // widescreen, the buffer full: on into the extra entries
+      uint16_t pos = dget();
+      if(!tg3_extra_piece(pos, dget())) return true;
+      dwait();
+      continue;
+    }
     *y = (uint16_t) (*y + 2);
     tg_bus_write16((uint32_t) r->db << 16 | (uint16_t) (0x1574 + *y), dget());
     *y = (uint16_t) (*y + 2);
     tg_bus_write16((uint32_t) r->db << 16 | (uint16_t) (0x1574 + *y), dget());
-    if(*y == z(r, 0x1A)) return true;
+    if(*y == z(r, 0x1A) && !tg3_extra_begin()) return true;
     dwait();
   }
   r->c = false;  // CLC

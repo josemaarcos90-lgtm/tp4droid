@@ -31,7 +31,8 @@ typedef enum {
 // Why a race stopped (NET_FAILED), for the launcher's own words: net_message() has English.
 typedef enum {
   NET_ERR_NONE, NET_ERR_SOCKET, NET_ERR_PORT, NET_ERR_ADDRESS, NET_ERR_NO_ANSWER, NET_ERR_LOST,
-  NET_ERR_DRIFT, NET_ERR_GAME
+  NET_ERR_DRIFT, NET_ERR_GAME,
+  NET_ERR_OLD_HERE, NET_ERR_OLD_THERE  // the two TP4Droids differ: which one needs the update
 } NetError;
 NetError net_error(void);
 const char* net_local_address(void);  // host: this device's address on the network

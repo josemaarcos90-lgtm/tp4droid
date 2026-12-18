@@ -35,7 +35,7 @@ static const uint16_t kAbs2[][2] = {
 };
 
 static bool g_p2;
-uint32_t tg2_rumble_bump[2], tg2_rumble_nitro[2];
+uint32_t tg2_rumble_bump[2], tg2_rumble_nitro[2], tg2_rumble_skid[2];
 uint32_t tg2_drive_updates, tg2_drive_updates2;
 
 // Modern controls (an enhancement): this player's analog stick and triggers (game.h), 0 when
@@ -1252,6 +1252,7 @@ drag_done:
   } else {
     ws(0x0670, (uint16_t) (w(0x0670) & ~0x0019));
   }
+  if((w(0x0670) & 0x0001) && !(z(0x34) & 0x8000)) tg2_rumble_skid[g_p2]++;  // controller rumble (an enhancement), not after the finish
   uint16_t skid_wear = tg_port_race_frames != 1 ? frames() : skid_turn ? 3 : 0;
   for(uint16_t x = frames(); x; x--) {
     uint16_t a = w(0x0648);

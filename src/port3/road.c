@@ -428,13 +428,20 @@ static const View kBottom = { 0x00B6, 0x019C, 0x033C, 0x019C, 0x033C, 0x00DC, 0x
 // (dsp_objects.c).
 extern int tg3_obj_order;
 extern uint8_t tg3_race_flags;
+bool tg3_two_views;  // high frame rate: a 2-player race's two views (the PPU's twoViews)
 // Only the list this half is about to fill ($8E: which of its two) starts anew: with 2 players
 // the halves' other lists are sent again in every frame, some after this.
-static void mark_race_frame(TgRegs* r, bool bottom) {
-  bool frame = tg_port_wide_margin || tg_port_interp;
+static void mark_race_frame(TgRegs* r, bool bottom, bool two) {
+  bool frame = tg_port_wide_margin || tg_port_interp || tg_port_solo_view || tg_port_smooth_hills;
   if(!frame && !tg_port_ghost) return;
   if(frame && !bottom) {
+    // Also with one player's view alone (a network race): each half still holds pieces of the
+    // other's, so the pictures between frames must not match pieces as if there were one view.
+    tg3_two_views = two;
     tg3_race_flags = 1;  // PPU_RACE_FRAME
+    if(!two && tg_port_smooth_hills) tg3_race_flags = 1 | 128;  // PPU_HILLS
+    // Network races with only this player's view: PPU_FULL_VIEW, PPU_SOLO, PPU_SOLO_BOTTOM.
+    if(two && tg_port_solo_view) tg3_race_flags = (uint8_t) (1 | 2 | 64 | (tg_port_solo_view == 2 ? 128 : 0));
     tg_port_race_frame = (uint8_t) (tg3_race_flags | 32);  // and PPU_NEW_PICTURE
   }
   if(!bottom) tg3_obj_order = 0x7000;
@@ -446,9 +453,26 @@ static void mark_race_frame(TgRegs* r, bool bottom) {
   }
 }
 
-void Tg3BuildRoad(TgRegs* r) { mark_race_frame(r, false); View v = kOne; v.end_dp = 0x94; build_road(r, &v); }
-void Tg3BuildRoadTop(TgRegs* r) { mark_race_frame(r, false); View v = kTop; v.end_dp = 0x94; build_road(r, &v); }
-void Tg3BuildRoadBottom(TgRegs* r) { mark_race_frame(r, true); View v = kBottom; v.end_dp = 0x96; v.clamp_cmp = 4; build_road(r, &v); }
+void Tg3BuildRoad(TgRegs* r) { mark_race_frame(r, false, false); View v = kOne; v.end_dp = 0x94; build_road(r, &v); }
+void Tg3BuildRoadTop(TgRegs* r) { mark_race_frame(r, false, true); View v = kTop; v.end_dp = 0x94; build_road(r, &v); }
+void Tg3BuildRoadBottom(TgRegs* r) { mark_race_frame(r, true, true); View v = kBottom; v.end_dp = 0x96; v.clamp_cmp = 4; build_road(r, &v); }
 void Tg3BuildRoadCar(TgRegs* r) { View v = kOne; v.end_dp = 0x90; build_road_car(r, &v); }
 void Tg3BuildRoadCarTop(TgRegs* r) { View v = kTop; v.end_dp = 0x90; build_road_car(r, &v); }
 void Tg3BuildRoadCarBottom(TgRegs* r) { View v = kBottom; v.end_dp = 0x92; v.clamp_cmp = 0x74; build_road_car(r, &v); }
+
+// Network races with one player's view (solo_view.c): that player's road as the one-player
+// view builds it, the whole screen tall. Player 2's is the bottom half's (its record and
+// tables) with the one-player view's lines, which go where that view's go: the bottom half's
+// place for them is shorter, and its lines would run on into the bands' scroll slots.
+static const View kOneP2 = { 0x00B6, 0x035C, 0x050C, 0x06BC, 0x0D7C, 0x00DC, 0xFF5B, 4, 4,
+                             0xB3, 0x580, 0x40, 0x98, 0, 0x400, 0x0A, 2, 4, 0x1040, 0xE6, 0 };
+void tg3_solo_road(TgRegs* r, int player) {
+  TgRegs in = *r;
+  View v = player == 2 ? kOneP2 : kOne;
+  v.end_dp = player == 2 ? 0x92 : 0x90;
+  build_road_car(r, &v);
+  *r = in;
+  v.end_dp = player == 2 ? 0x96 : 0x94;
+  build_road(r, &v);
+  *r = in;
+}

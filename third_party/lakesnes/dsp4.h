@@ -36,6 +36,17 @@ typedef struct Dsp4 {
   uint64_t cycles, frac, steps, readyAt, waitAt;
 } Dsp4;
 
+// Top Gear port, widescreen (an enhancement): the chip keeps the SNES's limits of 128 sprites
+// and about 33 per screen line. The wider window fills them, and pieces of far objects went
+// missing. While roomy is set, sprites wholly in the side areas take no room on their lines,
+// and the sprites past the 128th have their two high table bits (x bit 8, size << 1) kept
+// in extraHigh, in order, instead of running on into the line budgets; extras counts them
+// since the table was last cleared (command 5).
+#define DSP4_EXTRA 128
+extern bool dsp4_roomy;
+extern uint8_t dsp4_extraHigh[DSP4_EXTRA];
+extern int dsp4_extras;
+
 // `now` is the SNES master cycle count at each access.
 void dsp4_reset(Dsp4* d, uint64_t now);
 uint8_t dsp4_readDr(Dsp4* d, uint64_t now);
@@ -44,5 +55,7 @@ void dsp4_writeDr(Dsp4* d, uint8_t val, uint64_t now);
 // Lets the chip finish what it is doing at once, taking no time (as necdsp_runUntilReady,
 // for the routines translated to C).
 void dsp4_sync(Dsp4* d, uint64_t now);
+// After loading a state of version 3, which numbered the resume points in two ways (dsp4.c).
+void dsp4_loadedOld(Dsp4* d);
 
 #endif

@@ -83,6 +83,10 @@ static uint8_t dpInc(uint8_t dp) { return (uint8_t) ((dp & 0xf0) | ((dp + 1) & 0
 // Takes `size` off the lines a sprite covers, starting at the line in B: 16 lines (two units
 // each) for the big sprites, 8 lines (one unit each) for the small ones. Returns with A's
 // carry set if a line had no room.
+bool dsp4_roomy;
+uint8_t dsp4_extraHigh[DSP4_EXTRA];
+int dsp4_extras;
+
 static void fail(Dsp4* d) {
   COST(2);
   A = 1;
@@ -214,10 +218,30 @@ undo:
   fail(d);
 }
 
+// reserve for a sprite at x (16 bits). Widescreen (roomy): one wholly in the side areas,
+// which the game's own window (x from 0 to 256) would have left out, takes no room, so the
+// sprites of the old screen get the same room as without the side areas.
+static void reserveAt(Dsp4* d, bool big, uint16_t x) {
+  int sx = (int16_t) x;
+  if(dsp4_roomy && (sx > 256 || sx < (big ? -15 : -7))) {
+    FA.c = false;
+    COST(2);
+    return;
+  }
+  reserve(d, big);
+}
+
 // Adds the sprite's two bits (x bit 8 and size) to the OAM high table it builds at RAM
 // 0xf0-0xff: RAM 0xee points at the word being filled, RAM 0xef holds the two-bit mask of
 // the next slot in it.
 static void highBits(Dsp4* d, bool big) {
+  if(dsp4_roomy && RAM[0xee] >= 0x100) {
+    // The table is full (widescreen): the bits go to the port's extra sprites.
+    if(dsp4_extras < DSP4_EXTRA) dsp4_extraHigh[dsp4_extras] = (uint8_t) ((A & 0x100 ? 1 : 0) | (big ? 2 : 0));
+    dsp4_extras++;
+    COST(11);
+    return;
+  }
   TR = 0x0100;
   TRB = big ? 0xaaaa : 0x0000;
   A = and(&FA, A, TR);
@@ -345,9 +369,12 @@ out:
 #define DRW(v) (d->dr = (uint16_t) (v), READY())  // puts a word out (or asks for one)
 #define DRR() (READY(), d->dr)                    // takes the word in and asks for the next
 #define DRNF() (d->dr)                                              // looks at the word without asking
-// Each of these must be on its own line: they use the line number as their resume point.
-#define WAIT() do { if(d->sr & RQM) { d->k2 = d->busy; d->resume = __LINE__; return; case __LINE__: d->busy = 1; } else COST(1); } while(0)
-#define CALL(f) do { d->stack[d->sp++ & 7] = __LINE__; goto f; case __LINE__:; } while(0)
+// WAIT(n) and CALL(f, n): n is the resume point, which saved states keep (resume and the
+// call stack), so it must never change. They are the line numbers these had in TP4Droid
+// 1.0.4, whose saves must keep loading; a new one takes a number no other uses (the
+// compiler rejects a repeated one: two cases alike).
+#define WAIT(n) do { if(d->sr & RQM) { d->k2 = d->busy; d->resume = (n); return; case (n): d->busy = 1; } else COST(1); } while(0)
+#define CALL(f, n) do { d->stack[d->sp++ & 7] = (n); goto f; case (n):; } while(0)
 #define RET() do { d->resume = d->stack[--d->sp & 7]; goto resume; } while(0)
 
 static void run(Dsp4* d) {
@@ -359,7 +386,7 @@ top:
   d->sp = 0;
   COST(1);
   DRW(0xffff);
-  WAIT();
+  WAIT(362);
   A = DRNF();
   t = A;
   A = shr1(&FA, A);
@@ -405,13 +432,13 @@ multiply:
   DRW(0);
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(408);
   COST(1);
   K = DRR();
   TR = 0x8000;
   TRB = 0x7fff;
   COST(2);
-  WAIT();
+  WAIT(414);
   COST(1);
   L = DRR();
   t = A;
@@ -428,10 +455,10 @@ multiply:
   }
   COST(1);
   DRW(B);
-  WAIT();
+  WAIT(431);
   COST(1);
   DRW(A);
-  WAIT();
+  WAIT(434);
   COST(1);
   goto top;
 
@@ -439,7 +466,7 @@ multiply:
 version:
   COST(1);
   DRW(1);
-  WAIT();
+  WAIT(442);
   COST(1);
   goto top;
 
@@ -465,6 +492,7 @@ lines:
 
   // ---- 5: clears the OAM high table ----
 highClear:
+  dsp4_extras = 0;
   B = 0;
   COST(2);
   for(DP = 0xf0;;) {
@@ -488,7 +516,7 @@ highOut:
     COST(1);
     DRW(RAM[DP]);
     DP = dpInc(DP);
-    WAIT();
+    WAIT(491);
     COST(1);
   } while(DP & 0xf);
   COST(1);
@@ -505,20 +533,20 @@ nibbles:
   TR = 0xfff0;
   TRB = 0x000f;
   COST(7);
-  CALL(nibble);
+  CALL(nibble, 508);
   COST(1);
-  CALL(nibble);
+  CALL(nibble, 510);
   COST(1);
-  CALL(nibble);
+  CALL(nibble, 512);
   COST(1);
-  CALL(nibble);
+  CALL(nibble, 514);
   COST(1);
   DRW(B);
-  WAIT();
+  WAIT(517);
   COST(1);
   goto top;
 nibble:
-  WAIT();
+  WAIT(521);
   COST(1);
   L = DRR();
   B = shl4(&FB, B);
@@ -541,7 +569,7 @@ romOut:
     B = dec(&FB, B);
     COST(2);
     DRW(rom(RP));
-    WAIT();
+    WAIT(544);
     COST(1);
   } while(!FB.z);
   COST(1);
@@ -551,7 +579,7 @@ romOut:
 size:
   COST(1);
   DRW(0x0400);
-  WAIT();
+  WAIT(554);
   COST(1);
   goto top;
 
@@ -571,7 +599,7 @@ ramPass:
   } while(!FA.s);
   A = 0x00ff;
   COST(1);
-  WAIT();
+  WAIT(574);
   do {
     B = not(&FB, B);
     DP = (uint8_t) A;
@@ -589,7 +617,7 @@ ramPass:
   if(FB.s) goto ramPass;
   COST(1);
   DRW(0);
-  WAIT();
+  WAIT(592);
   COST(1);
   goto top;
 ramBad:
@@ -608,7 +636,7 @@ ramBad:
   A = or(&FA, A, TR);
   COST(3);
   DRW(A);
-  WAIT();
+  WAIT(611);
   COST(1);
   goto top;
 
@@ -618,15 +646,15 @@ colours:
   DRW(0);
   K = 0x0180;
   COST(2);
-  WAIT();
+  WAIT(621);
   COST(1);
   RAM[0x02] = DRR();
   DP = 0;
   COST(2);
-  CALL(colourNibbles);
+  CALL(colourNibbles, 626);
   DP = 1;
   COST(1);
-  CALL(colourNibbles);
+  CALL(colourNibbles, 629);
   K = RAM[0x02];
   DP = 0x11;
   COST(2);
@@ -642,10 +670,10 @@ colours:
     DP += 0x10;
     if(DP == 0x51) break;
     COST(1);
-    WAIT();
+    WAIT(645);
     COST(1);
   }
-  WAIT();
+  WAIT(648);
   COST(1);
   goto top;
 colourNibbles:
@@ -653,7 +681,7 @@ colourNibbles:
   A = 0xf000;
   RAM[DP] = A;
   COST(2);
-  WAIT();
+  WAIT(656);
   COST(1);
   B = DRR();
   COST(16);
@@ -678,9 +706,9 @@ colourNibbles:
   // ---- 0xb and 0xc: one small (8 lines) or big (16 lines) sprite ----
 sprite8:
   COST(1);
-  CALL(spriteIn);
+  CALL(spriteIn, 681);
   COST(1);
-  reserve(d, false);
+  reserveAt(d, false, RAM[0xc8]);
   COST(1);
   if(FA.c) goto spriteNone;
   A = RAM[0xc8];
@@ -688,14 +716,14 @@ sprite8:
   highBits(d, false);
   DP = 0xc9;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 691);
   COST(1);
   goto top;
 sprite16:
   COST(1);
-  CALL(spriteIn);
+  CALL(spriteIn, 696);
   COST(1);
-  reserve(d, true);
+  reserveAt(d, true, RAM[0xc8]);
   COST(1);
   if(FA.c) goto spriteNone;
   A = RAM[0xc8];
@@ -703,30 +731,30 @@ sprite16:
   highBits(d, true);
   DP = 0xc9;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 706);
   COST(1);
   goto top;
 spriteNone:
   COST(1);
   DRW(0);
-  WAIT();
+  WAIT(712);
   COST(1);
   goto top;
 spriteIn:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(719);
   COST(1);
   RAM[0xc8] = DRR();
   B = 0;
   COST(1);
-  WAIT();
+  WAIT(724);
   COST(1);
   t = DRR();
   B = add(&FB, B, t);
   RAM[0xc9] = t;
-  WAIT();
+  WAIT(729);
   COST(1);
   RAM[0xb9] = DRNF();
   RET();
@@ -741,14 +769,14 @@ spriteOut:
   B = or(&FB, B, A);
   COST(7);
   DRW(1);
-  WAIT();
+  WAIT(744);
   COST(1);
   DRW(B);
-  WAIT();
+  WAIT(747);
   A = shl2(&FA, A);
   COST(1);
   DRW(RAM[DP ^ 0x70]);
-  WAIT();
+  WAIT(751);
   COST(1);
   RET();
 
@@ -757,32 +785,32 @@ sprites:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(760);
   COST(1);
   RAM[0x78] = DRR();
-  WAIT();
+  WAIT(763);
   COST(1);
   RAM[0x79] = DRR();
-  WAIT();
+  WAIT(766);
   COST(1);
   RAM[0xb8] = DRR();
   A = RAM[0xb8];
   COST(1);
-  WAIT();
+  WAIT(771);
   COST(1);
   RAM[0x88] = DRR();
-  WAIT();
+  WAIT(774);
   COST(1);
   RAM[0x98] = DRR();
-  WAIT();
+  WAIT(777);
   COST(1);
   RAM[0x89] = DRR();
-  WAIT();
+  WAIT(780);
   COST(1);
   RAM[0x99] = DRR();
 spritesNext:
   COST(1);
-  WAIT();
+  WAIT(785);
   COST(1);
   A = DRR();
   A = add(&FA, A, RAM[0x79]);
@@ -794,7 +822,7 @@ spritesNext:
   }
   t = A; A = sub(&FA, A, t);
   COST(1);
-  WAIT();
+  WAIT(797);
   COST(1);
   t = DRR(); A = add(&FA, A, t); K = t;
   COST(1);
@@ -803,31 +831,31 @@ spritesNext:
   if(FA.z) goto spritesNext;
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(806);
   COST(1);
   A = sub(&FA, A, DRR());
-  WAIT();
+  WAIT(809);
   COST(1);
   RAM[0xa9] = DRR();
-  WAIT();
+  WAIT(812);
   COST(1);
   L = DRR();
   A = add(&FA, A, M);
   A = add(&FA, A, RAM[0x78]);
   t = A; A = sub(&FA, A, t); RAM[0xa8] = t;
   COST(3);
-  WAIT();
+  WAIT(819);
   COST(1);
   A = add(&FA, A, RAM[0xa9]); L = DRR();
   A = add(&FA, A, M);
   A = add(&FA, A, RAM[0x79]);
   t = A; A = sub(&FA, A, t); RAM[0xa9] = t;
   COST(3);
-  WAIT();
+  WAIT(826);
   COST(1);
   RAM[0xba] = DRR();
   COST(1);
-  CALL(pieces);
+  CALL(pieces, 830);
   A = 0;
   COST(2);
   goto spritesNext;
@@ -852,40 +880,40 @@ spritesSpecial:
   // An object given by its ends on the road rather than by a scale.
   TR = 0x7f80;
   COST(2);
-  WAIT();
+  WAIT(855);
   COST(1);
   B = DRR();
   B = shr1(&FB, B);
   B = and(&FB, B, TR);
   t = B; B = sub(&FB, B, t); K = t;
   COST(3);
-  WAIT();
+  WAIT(862);
   COST(1);
   A = DRR();
-  WAIT();
+  WAIT(865);
   COST(1);
   t = DRR(); A = sub(&FA, A, t); RAM[0xa9] = t;
   B = add(&FB, B, RAM[0xa9]); L = A;
   B = add(&FB, B, M);
   t = B; B = sub(&FB, B, t); RAM[0xa9] = t;
   COST(3);
-  WAIT();
+  WAIT(872);
   COST(1);
   A = DRR();
-  WAIT();
+  WAIT(875);
   COST(1);
   t = DRR(); A = sub(&FA, A, t); RAM[0xa8] = t;
   B = sub(&FB, B, RAM[0xa8]); L = A;
   B = sub(&FB, B, M);
   COST(2);
-  WAIT();
+  WAIT(881);
   COST(1);
   K = DRR();
-  WAIT();
+  WAIT(884);
   COST(2);
   B = add(&FB, B, DRNF());
   DRW(B);
-  WAIT();
+  WAIT(888);
   COST(2);
   t = B; B = sub(&FB, B, t); L = t;
   B = add(&FB, B, M); DRW(A);
@@ -893,7 +921,7 @@ spritesSpecial:
   t = B; B = sub(&FB, B, t); RAM[0xa8] = t;
   A = RAM[0xa9];
   COST(3);
-  WAIT();
+  WAIT(896);
   COST(1);
   A = add(&FA, A, DRR());
   L = A;
@@ -901,11 +929,11 @@ spritesSpecial:
   B = add(&FB, B, RAM[0x79]);
   t = B; B = sub(&FB, B, t); RAM[0xa9] = t;
   COST(4);
-  WAIT();
+  WAIT(904);
   COST(1);
   RAM[0xba] = DRR();
   COST(1);
-  CALL(pieces);
+  CALL(pieces, 908);
   A = 0;
   COST(2);
   goto spritesNext;
@@ -914,32 +942,32 @@ sprites4:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(917);
   COST(1);
   RAM[0x78] = DRR();
-  WAIT();
+  WAIT(920);
   COST(1);
   RAM[0x79] = DRR();
-  WAIT();
+  WAIT(923);
   COST(1);
   RAM[0xb8] = DRR();
   A = RAM[0xb8];
   COST(1);
-  WAIT();
+  WAIT(928);
   COST(1);
   RAM[0x88] = DRR();
-  WAIT();
+  WAIT(931);
   COST(1);
   RAM[0x98] = DRR();
-  WAIT();
+  WAIT(934);
   COST(1);
   RAM[0x89] = DRR();
-  WAIT();
+  WAIT(937);
   COST(1);
   RAM[0x99] = DRR();
 sprites4Next:
   COST(1);
-  WAIT();
+  WAIT(942);
   A = DRNF();
   A = add(&FA, A, RAM[0x79]);
   t = A; A = sub(&FA, A, RAM[0x99]); TR = t;
@@ -950,7 +978,7 @@ sprites4Next:
   }
   COST(2);
   RAM[0xa9] = DRR();
-  WAIT();
+  WAIT(953);
   COST(1);
   A = DRR();
   t = A; A = and(&FA, A, t); K = t;
@@ -963,28 +991,28 @@ sprites4Next:
   if(FA.z) goto sprites4Next;
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(966);
   COST(1);
   A = sub(&FA, A, DRR());
-  WAIT();
+  WAIT(969);
   COST(1);
   L = DRR();
   A = add(&FA, A, M);
   A = add(&FA, A, RAM[0x78]);
   t = A; A = sub(&FA, A, t); RAM[0xa8] = t;
   COST(3);
-  WAIT();
+  WAIT(976);
   COST(1);
   A = add(&FA, A, RAM[0xa9]); L = DRR();
   A = add(&FA, A, M);
   A = add(&FA, A, RAM[0x79]);
   t = A; A = sub(&FA, A, t); RAM[0xa9] = t;
   COST(3);
-  WAIT();
+  WAIT(983);
   COST(1);
   RAM[0xba] = DRR();
   COST(1);
-  CALL(pieces);
+  CALL(pieces, 987);
   COST(1);
   goto sprites4Next;
 
@@ -994,7 +1022,7 @@ pieces:
   // words if the piece is on screen and has room, else 0, then 0 again.
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(997);
   COST(1);
   t = DRR(); A = add(&FA, A, t); RAM[0xb9] = t;
   COST(1);
@@ -1005,7 +1033,7 @@ pieces:
   A = add(&FA, A, RAM[0xba]);
   RAM[0xb9] = A;
   COST(3);
-  CALL(pieceAt);
+  CALL(pieceAt, 1008);
   TRB = 0x000f;
   A = RAM[0xc8];
   t = A; A = sub(&FA, A, RAM[0x98]); TR = t;
@@ -1042,7 +1070,7 @@ pieces:
     A = 0x00ee;
     RAM[0xbb] = A;
     COST(8);
-    CALL(pieceBigLower);
+    CALL(pieceBigLower, 1045);
     COST(1);
     if(FA.c) goto pieceSkip;
     COST(1);
@@ -1057,7 +1085,7 @@ pieces:
   }
   B = RAM[0xc9];
   COST(3);
-  reserve(d, true);
+  reserveAt(d, true, RAM[0xc8]);
   COST(1);
   if(FA.c) goto pieceSkip;
   A = RAM[0xc8];
@@ -1065,11 +1093,11 @@ pieces:
   highBits(d, true);
   DP = 0xc9;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 1068);
 pieceSkip:
   COST(1);
   DRW(0);
-  WAIT();
+  WAIT(1072);
   COST(1);
   DRW(0);
   COST(2);
@@ -1078,7 +1106,7 @@ pieceSkip:
 piecesSmall:
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(1081);
   COST(1);
   t = DRR(); A = add(&FA, A, t); RAM[0xb9] = t;
   COST(1);
@@ -1089,7 +1117,7 @@ piecesSmall:
   A = add(&FA, A, RAM[0xba]);
   RAM[0xb9] = A;
   COST(3);
-  CALL(pieceAt);
+  CALL(pieceAt, 1092);
   TRB = 0x0007;
   A = RAM[0xc8];
   t = A; A = sub(&FA, A, RAM[0x98]); TR = t;
@@ -1124,7 +1152,7 @@ piecesSmall:
     A = 0x00ee;
     RAM[0xbb] = A;
     COST(8);
-    CALL(pieceSmallLower);
+    CALL(pieceSmallLower, 1127);
     COST(1);
     if(FA.c) goto pieceSmallSkip;
     COST(1);
@@ -1139,7 +1167,7 @@ piecesSmall:
   }
   B = RAM[0xc9];
   COST(3);
-  reserve(d, false);
+  reserveAt(d, false, RAM[0xc8]);
   COST(1);
   if(FA.c) goto pieceSmallSkip;
   A = RAM[0xc8];
@@ -1147,11 +1175,11 @@ piecesSmall:
   highBits(d, false);
   DP = 0xc9;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 1150);
 pieceSmallSkip:
   COST(1);
   DRW(0);
-  WAIT();
+  WAIT(1154);
   COST(1);
   DRW(0);
   COST(2);
@@ -1160,7 +1188,7 @@ pieceSmallSkip:
 pieceBigLower:
   B = RAM[0xcb];
   COST(2);
-  reserve(d, true);
+  reserveAt(d, true, RAM[0xca]);
   COST(1);
   if(FA.c) {
     COST(1);
@@ -1171,13 +1199,13 @@ pieceBigLower:
   highBits(d, true);
   DP = 0xcb;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 1174);
   COST(1);
   RET();
 pieceSmallLower:
   B = RAM[0xcb];
   COST(2);
-  reserve(d, false);
+  reserveAt(d, false, RAM[0xca]);
   COST(1);
   if(FA.c) {
     COST(1);
@@ -1188,20 +1216,20 @@ pieceSmallLower:
   highBits(d, false);
   DP = 0xcb;
   COST(2);
-  CALL(spriteOut);
+  CALL(spriteOut, 1191);
   COST(1);
   RET();
 pieceAt:
   // y = RAM 0xa9 + the word, x = RAM 0xa8 + the next.
   A = RAM[0xa9];
   COST(1);
-  WAIT();
+  WAIT(1198);
   COST(1);
   A = add(&FA, A, DRR());
   RAM[0xc9] = A;
   A = RAM[0xa8];
   COST(2);
-  WAIT();
+  WAIT(1204);
   A = add(&FA, A, DRNF());
   t = A; A = sub(&FA, A, t); RAM[0xc8] = t;
   COST(2);
@@ -1211,7 +1239,7 @@ pieceAt:
   // RAM 0x12 is the colour to fade the road to (0x8000 for none).
 roadF:
   COST(1);
-  CALL(fadeColour);
+  CALL(fadeColour, 1214);
   COST(1);
   goto roadParams;
 road:
@@ -1219,13 +1247,13 @@ road:
   COST(3);
 roadParams:
   COST(1);
-  CALL(roadIn);
+  CALL(roadIn, 1222);
   d->mode = 1;
   goto roadFirst;
 roadD:
   RAM[0x12] = A = 0x8000;
   COST(4);
-  CALL(roadIn);
+  CALL(roadIn, 1228);
   d->mode = 0xd;
   goto roadFirst;
 road7:
@@ -1234,50 +1262,50 @@ road7:
   goto road7In;
 road10:
   COST(1);
-  CALL(fadeColour);
+  CALL(fadeColour, 1237);
   COST(1);
 road7In:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(1243);
   COST(1);
   RAM[0x00] = DRR();
-  WAIT();
+  WAIT(1246);
   COST(1);
   RAM[0x70] = DRR();
   RAM[0x10] = DRNF();
   COST(1);
-  WAIT();
+  WAIT(1251);
   COST(1);
   RAM[0x20] = DRR();
-  WAIT();
+  WAIT(1254);
   COST(1);
   RAM[0xa1] = DRR();
-  WAIT();
+  WAIT(1257);
   COST(1);
   RAM[0x31] = DRR();
-  WAIT();
+  WAIT(1260);
   COST(1);
   RAM[0x50] = DRR();
-  WAIT();
+  WAIT(1263);
   COST(1);
   RAM[0x01] = DRR();
-  WAIT();
+  WAIT(1266);
   COST(1);
   RAM[0x71] = DRR();
   RAM[0x11] = DRNF();
   A = DRNF();
   COST(2);
-  WAIT();
+  WAIT(1272);
   COST(1);
   A = add(&FA, A, DRR());
   t = A; A = sub(&FA, A, t); RAM[0x41] = t;
   COST(1);
-  WAIT();
+  WAIT(1277);
   COST(1);
   B = shl2(&FB, B); RAM[0x81] = DRR();
-  WAIT();
+  WAIT(1280);
   COST(1);
   t = DRR(); A = add(&FA, A, t); RAM[0xa0] = t;
   A = shl1(&FA, A, FB.c);
@@ -1287,7 +1315,7 @@ road7In:
 road7Segment:
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(1290);
   COST(1);
   t = DRR(); A = add(&FA, A, t); K = t;
   COST(1);
@@ -1295,25 +1323,25 @@ road7Segment:
   TR = 0xff00;
   TRB = 0x00ff;
   COST(3);
-  WAIT();
+  WAIT(1298);
   COST(1);
   A = DRR();
-  WAIT();
+  WAIT(1301);
   COST(1);
   L = DRR();
   A = add(&FA, A, M);
   RAM[0x70] = A;
   COST(3);
-  WAIT();
+  WAIT(1307);
   COST(1);
   A = DRR();
-  WAIT();
+  WAIT(1310);
   COST(1);
   L = DRR();
   A = add(&FA, A, M);
   RAM[0x71] = A;
   COST(3);
-  WAIT();
+  WAIT(1316);
   COST(3);
   RAM[0xb0] = DRNF();
   B = RAM[0x71];
@@ -1324,7 +1352,7 @@ road7Segment:
   B = shl1(&FB, B, FA.c);
   t = B; B = sub(&FB, B, t); RAM[0x61] = t;
   COST(5);
-  WAIT();
+  WAIT(1327);
   COST(9);
   A = shl2(&FA, A); L = RAM[0xa0];
   B = add(&FB, B, M);
@@ -1338,13 +1366,13 @@ road7Segment:
   A = RAM[0x10];
   A = sub(&FA, A, B); RAM[0x10] = B;
   COST(2);
-  WAIT();
+  WAIT(1341);
   goto roadLines;
 road7End:
   A = dec(&FA, A);
   COST(2);
   if(!FA.s) goto top;
-  WAIT();
+  WAIT(1347);
   COST(1);
   goto top;
 
@@ -1352,59 +1380,59 @@ roadIn:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(1355);
   COST(1);
   RAM[0x00] = DRR();
-  WAIT();
+  WAIT(1358);
   COST(1);
   RAM[0x70] = DRR();
   RAM[0x10] = DRNF();
   COST(1);
-  WAIT();
+  WAIT(1363);
   COST(1);
   RAM[0x20] = DRR();
-  WAIT();
+  WAIT(1366);
   COST(1);
   RAM[0xa1] = DRR();
-  WAIT();
+  WAIT(1369);
   COST(1);
   RAM[0x31] = DRR();
-  WAIT();
+  WAIT(1372);
   COST(1);
   RAM[0x50] = DRR();
-  WAIT();
+  WAIT(1375);
   COST(1);
   RAM[0x01] = DRR();
-  WAIT();
+  WAIT(1378);
   COST(1);
   RAM[0x71] = DRR();
   RAM[0x11] = DRNF();
   A = DRNF();
   COST(2);
-  WAIT();
+  WAIT(1384);
   COST(1);
   A = add(&FA, A, DRR());
   t = A; A = sub(&FA, A, t); RAM[0x41] = t;
   COST(1);
-  WAIT();
+  WAIT(1389);
   COST(1);
   B = shl2(&FB, B); RAM[0x81] = DRR();
-  WAIT();
+  WAIT(1392);
   COST(1);
   t = DRR(); A = add(&FA, A, t); RAM[0xa0] = t;
   A = shl1(&FA, A, FB.c);
   t = A; A = sub(&FA, A, t); RAM[0x21] = t;
   COST(2);
-  WAIT();
+  WAIT(1398);
   COST(1);
   RAM[0x02] = DRR();
-  WAIT();
+  WAIT(1401);
   COST(1);
   RAM[0x72] = DRR();
-  WAIT();
+  WAIT(1404);
   COST(1);
   RAM[0x03] = DRR();
-  WAIT();
+  WAIT(1407);
   COST(1);
   RAM[0x73] = DRR();
   RET();
@@ -1412,7 +1440,7 @@ roadIn:
 roadFirst:
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(1415);
   COST(1);
   t = DRR(); A = add(&FA, A, t); K = t;
   COST(1);
@@ -1424,21 +1452,21 @@ roadFirst:
   TRB = 0x00ff;
   DP = 0;
   COST(4);
-  CALL(addByte);
+  CALL(addByte, 1427);
   DP = 1;
   COST(2);
   if(d->mode == 0xd) goto roadFirstD;
-  CALL(addLong);
+  CALL(addLong, 1431);
   COST(1);
   goto roadSegment;
 roadFirstD:
-  CALL(addByte);
+  CALL(addByte, 1435);
   COST(1);
   goto roadSegment;
 roadNext:
   A = 0;
   COST(1);
-  WAIT();
+  WAIT(1441);
   COST(1);
   t = DRR(); A = add(&FA, A, t); K = t;
   COST(1);
@@ -1462,12 +1490,12 @@ roadSegment:
   TRB = 0x00ff;
   DP = 2;
   COST(4);
-  CALL(addByte);
+  CALL(addByte, 1465);
   DP = 3;
   COST(2);
-  CALL(addByte);
+  CALL(addByte, 1468);
   COST(1);
-  WAIT();
+  WAIT(1470);
   COST(3);
   RAM[0xb0] = DRNF();
   B = RAM[0x71];
@@ -1475,7 +1503,7 @@ roadSegment:
   t = B; B = sub(&FB, B, t); L = t;
   B = add(&FB, B, M);
   COST(2);
-  WAIT();
+  WAIT(1478);
   COST(1);
   DRW(B);
   A = shl2(&FA, A); A = RAM[0x41];
@@ -1484,7 +1512,7 @@ roadSegment:
   B = shl1(&FB, B, FA.c);
   t = B; B = sub(&FB, B, t); RAM[0x61] = t;
   COST(5);
-  WAIT();
+  WAIT(1487);
   COST(8);
   A = shl2(&FA, A); L = RAM[0xa0];
   B = add(&FB, B, M);
@@ -1497,13 +1525,13 @@ roadSegment:
   L = RAM[0x70];
   B = add(&FB, B, M);
   COST(2);
-  WAIT();
+  WAIT(1500);
   COST(1);
   DRW(B);
   A = RAM[0x10];
   A = sub(&FA, A, M); RAM[0x10] = B;
   COST(2);
-  WAIT();
+  WAIT(1506);
 roadLines:
   // The lines this segment covers on screen, if any.
   COST(1);
@@ -1529,13 +1557,13 @@ roadLines:
   }
   COST(1);
   DRW(A);
-  WAIT();
+  WAIT(1532);
   B = RAM[0x12];
   B = or(&FB, B, B);
   COST(3);
   if(!FB.s) {
     COST(1);
-    CALL(fadeColours);
+    CALL(fadeColours, 1538);
     COST(1);
   }
   RAM[0x51] = A;
@@ -1580,7 +1608,7 @@ roadLines:
     DRW(RAM[0x81]);
     RAM[0x81] = B;
     COST(1);
-    WAIT();
+    WAIT(1583);
     A = RAM[0x31];
     A = add(&FA, A, RAM[0xb0]);
     A = sub(&FA, A, RAM[0x50]);
@@ -1590,7 +1618,7 @@ roadLines:
     DRW(A);
     RAM[0x50] = B;
     COST(1);
-    WAIT();
+    WAIT(1593);
     K = RAM[0x60];
     A = RAM[0x30];
     A = add(&FA, A, N);
@@ -1615,7 +1643,7 @@ roadLines:
         COST(2);
       }
     }
-    WAIT();
+    WAIT(1618);
     K = RAM[0x61];
     A = RAM[0x40];
     A = add(&FA, A, N);
@@ -1653,7 +1681,7 @@ roadClipped:
   RAM[0x31] = A;
   COST(10);
   DRW(0);
-  WAIT();
+  WAIT(1656);
   COST(1);
   DRW(0x8000);
 roadContinue:
@@ -1675,10 +1703,10 @@ roadEnd:
     A = 0x7fff;  // (the chip counts down to here)
     FA.s = FA.z = FA.c = false;
     COST(1);
-    WAIT();
+    WAIT(1678);
     COST(1);
     K = DRR();
-    WAIT();
+    WAIT(1681);
     COST(1);
     A = DRR();
     t = A; A = add(&FA, A, RAM[0x70]); L = t;
@@ -1691,7 +1719,7 @@ roadEnd:
     RAM[0x40] = A;
     A = RAM[0x72];
     COST(10);
-    WAIT();
+    WAIT(1694);
     COST(1);
     A = add(&FA, A, DRR());
     t = A; A = sub(&FA, A, t); RAM[0x72] = t;
@@ -1700,10 +1728,10 @@ roadEnd:
     goto roadNext;
   }
   COST(1);
-  WAIT();
+  WAIT(1703);
   COST(1);
   K = DRR();
-  WAIT();
+  WAIT(1706);
   COST(1);
   A = DRR();
   t = A; A = add(&FA, A, RAM[0x71]); L = t;
@@ -1716,7 +1744,7 @@ roadEnd:
   RAM[0x41] = A;
   A = RAM[0x73];
   COST(10);
-  WAIT();
+  WAIT(1719);
   COST(1);
   A = add(&FA, A, DRR());
   t = A; A = sub(&FA, A, t); RAM[0x73] = t;
@@ -1726,7 +1754,7 @@ roadEnd:
 
 addByte:
   // Adds a signed byte-scaled word (word << 8) to the 32-bit RAM 0x70+DP:DP.
-  WAIT();
+  WAIT(1729);
   COST(1);
   A = DRR();
   t = A; A = xchg(&FA, A); B = t;
@@ -1746,13 +1774,13 @@ addByte:
   RET();
 addLong:
   // Adds a 32-bit value, low word first, to RAM 0x71:0x01.
-  WAIT();
+  WAIT(1749);
   COST(1);
   A = DRR();
   A = add(&FA, A, RAM[0x01]);
   RAM[0x01] = A;
   COST(2);
-  WAIT();
+  WAIT(1755);
   COST(1);
   B = DRR();
   B = adc(&FB, B, RAM[0x71], FA.c);
@@ -1765,7 +1793,7 @@ fadeColour:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(1768);
   COST(8);
   A = 0x801f;
   A = and(&FA, A, DRNF());
@@ -1787,10 +1815,10 @@ fadeColours:
   do {
     COST(1);
     DRW(0);
-    WAIT();
+    WAIT(1790);
     COST(1);
     K = DRR();
-    WAIT();
+    WAIT(1793);
     COST(14);
     TRB = 0;
     RP = 0x5d;
@@ -1817,7 +1845,7 @@ fadeColours:
     A = or(&FA, A, TRB);
     COST(10);
     DRW(A);
-    WAIT();
+    WAIT(1820);
     A = TR;
     A = dec(&FA, A);
     TR = A;
@@ -1834,55 +1862,55 @@ edges:
   DRW(0);
   DP = 0x70;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1837);
   DP = 0x80;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1840);
   DP = 0xc0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1843);
   DP = 0xd0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1846);
   DP = 0xe0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1849);
   DP = 0xb0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1852);
   DP = 0xf0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1855);
   DP = 0xa0;
   COST(2);
-  CALL(in4);
+  CALL(in4, 1858);
   B = 0;
   RAM[0x09] = B;
   COST(5);
-  WAIT();
+  WAIT(1862);
   COST(1);
   RAM[0x05] = DRR();
-  WAIT();
+  WAIT(1865);
   COST(1);
   RAM[0x06] = DRR();
-  WAIT();
+  WAIT(1868);
   COST(1);
   RAM[0x07] = DRR();
-  WAIT();
+  WAIT(1871);
   COST(1);
   RAM[0x08] = DRR();
   COST(1);
-  CALL(edgesLine);
+  CALL(edgesLine, 1875);
   K = RAM[0x04];
   DP = 0x20;
   COST(4);
-  CALL(edgeIn);
+  CALL(edgeIn, 1879);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 1881);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 1883);
   COST(1);
-  CALL(edgeInLast);
+  CALL(edgeInLast, 1885);
   COST(1);
   edgesRestart(d);
   A = 0;
@@ -1897,7 +1925,7 @@ edges:
   A = or(&FA, A, TR);
   COST(3);
   DRW(A);
-  WAIT();
+  WAIT(1900);
   COST(1);
   DRW(0x8000);
   COST(1);
@@ -1910,7 +1938,7 @@ edges:
   COST(8);
 edgesNext:
   COST(1);
-  CALL(edgesLine);
+  CALL(edgesLine, 1913);
   COST(1);
   if(FA.s) goto edgesEnd;
   A = RAM[0x41];
@@ -1919,13 +1947,13 @@ edgesNext:
   if(FA.z) goto edgesSame;
   DP = 0x20;
   COST(2);
-  CALL(edgeIn);
+  CALL(edgeIn, 1922);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 1924);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 1926);
   COST(1);
-  CALL(edgeInLast);
+  CALL(edgeInLast, 1928);
   A = 0;
   A = add(&FA, A, RAM[0x10]);
   COST(4);
@@ -1985,28 +2013,28 @@ edgesNext:
 edgesSplit:
   DP = 0x30;
   COST(2);
-  CALL(edgesFirstPair);
+  CALL(edgesFirstPair, 1988);
   DP = 0x32;
   COST(2);
-  CALL(edgesPair);
+  CALL(edgesPair, 1991);
   COST(1);
   goto edgesStep;
 edgesSame:
   DP = 0x20;
   COST(2);
-  CALL(edgeIn);
+  CALL(edgeIn, 1997);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 1999);
   COST(1);
-  CALL(edgeIn);
+  CALL(edgeIn, 2001);
   COST(1);
-  CALL(edgeInLast);
+  CALL(edgeInLast, 2003);
   DP = 0x30;
   COST(2);
-  CALL(edgesPair);
+  CALL(edgesPair, 2006);
   DP = 0x32;
   COST(2);
-  CALL(edgesPair);
+  CALL(edgesPair, 2009);
 edgesStep:
   COST(1);
   edgesRestart(d);
@@ -2017,7 +2045,7 @@ edgesStep:
 edgesEnd:
   COST(2);
   DRW(RAM[0x09]);
-  WAIT();
+  WAIT(2020);
   COST(1);
   goto top;
 
@@ -2025,7 +2053,7 @@ in4:
   B = 4;
   COST(1);
   do {
-    WAIT();
+    WAIT(2028);
     COST(1);
     B = dec(&FB, B);
     RAM[DP] = DRR();
@@ -2038,7 +2066,7 @@ edgesLine:
   // The next line's scale (negative ends), then two pairs of offsets.
   A = 0;
   COST(2);
-  WAIT();
+  WAIT(2041);
   COST(1);
   t = DRR(); A = add(&FA, A, t); RAM[0x04] = t;
   COST(1);
@@ -2049,20 +2077,20 @@ edgesLine:
   K = A;
   B = 0;
   COST(2);
-  WAIT();
+  WAIT(2052);
   COST(1);
   B = sub(&FB, B, DRR());
   t = B; B = sub(&FB, B, t); RAM[0xa4] = t;
   COST(1);
-  WAIT();
+  WAIT(2057);
   COST(1);
   RAM[0xa5] = DRR();
-  WAIT();
+  WAIT(2060);
   COST(1);
   B = sub(&FB, B, DRR());
   t = B; B = sub(&FB, B, t); RAM[0xa6] = t;
   COST(1);
-  WAIT();
+  WAIT(2065);
   COST(1);
   RAM[0xa7] = DRR();
   RET();
@@ -2073,7 +2101,7 @@ edgeIn:
   DP = (uint8_t) RAM[DP ^ 0xe0];
   A = 0;
   COST(3);
-  WAIT();
+  WAIT(2076);
   COST(1);
   A = add(&FA, A, RAM[DP]); L = DRR();
   goto edgeInRest;
@@ -2082,7 +2110,7 @@ edgeInLast:
   DP = (uint8_t) RAM[DP ^ 0xe0];
   A = 0;
   COST(3);
-  WAIT();
+  WAIT(2085);
   A = add(&FA, A, RAM[DP]); L = DRNF();
   COST(2);
 edgeInRest:
@@ -2168,7 +2196,7 @@ edgesPairShow:
     edgeStep(d, DP & 0xf);
     t = A; A = sub(&FA, A, t); TRB = t;
     COST(1);
-    WAIT();
+    WAIT(2171);
     COST(1);
     A = add(&FA, A, RAM[DP ^ 0x80]); DRW(RAM[DP ^ 0x80]);
     B = 4;
@@ -2191,7 +2219,7 @@ edgesPairShow:
     A = xchg(&FA, A);
     A = or(&FA, A, TRB);
     COST(2);
-    WAIT();
+    WAIT(2194);
     COST(1);
     DRW(A);
     A = TR;
@@ -2199,14 +2227,14 @@ edgesPairShow:
     TR = A;
     COST(4);
   } while(!FA.z);
-  WAIT();
+  WAIT(2202);
   COST(1);
   RET();
 edgesNone:
   COST(1);
   DRW(0);
   COST(1);
-  WAIT();
+  WAIT(2209);
   COST(1);
   RET();
 
@@ -2262,7 +2290,7 @@ edgesFirstPair:
     edgeStep(d, 0);
     t = A; A = sub(&FA, A, t); TRB = t;
     COST(1);
-    WAIT();
+    WAIT(2265);
     A = 6;
     A = add(&FA, A, RAM[0xb0]);
     COST(3);
@@ -2276,7 +2304,7 @@ edgesFirstPair:
     A = xchg(&FA, A);
     A = or(&FA, A, TRB);
     COST(2);
-    WAIT();
+    WAIT(2279);
     COST(1);
     DRW(A);
     A = TR;
@@ -2284,7 +2312,7 @@ edgesFirstPair:
     TR = A;
     COST(4);
   } while(!FA.z);
-  WAIT();
+  WAIT(2287);
   COST(1);
   RET();
   }
@@ -2317,6 +2345,38 @@ static void transfer(Dsp4* d) {
   uint64_t start = d->steps > d->waitAt ? d->steps : d->waitAt;
   d->readyAt = start + d->k1;
   d->waitAt = d->readyAt + d->k2;
+}
+
+// ---- saves from before the resume points were fixed ----
+
+// The resume points (in order through run) as TP4Droid 1.0.4 numbered them, which are the
+// ones above, and as the 1.1 test builds teste18 to teste22 did: those used the line number,
+// and lines added on 2026-12-17 moved them. A state of version 3 is from either; one whose
+// points are not all 1.0.4's is taken as the later numbering and moved back.
+static const uint16_t kPoints104[] = {362, 408, 414, 431, 434, 442, 491, 508, 510, 512, 514, 517, 521, 544, 554, 574, 592, 611, 621, 626, 629, 645, 648, 656, 681, 691, 696, 706, 712, 719, 724, 729, 744, 747, 751, 760, 763, 766, 771, 774, 777, 780, 785, 797, 806, 809, 812, 819, 826, 830, 855, 862, 865, 872, 875, 881, 884, 888, 896, 904, 908, 917, 920, 923, 928, 931, 934, 937, 942, 953, 966, 969, 976, 983, 987, 997, 1008, 1045, 1068, 1072, 1081, 1092, 1127, 1150, 1154, 1174, 1191, 1198, 1204, 1214, 1222, 1228, 1237, 1243, 1246, 1251, 1254, 1257, 1260, 1263, 1266, 1272, 1277, 1280, 1290, 1298, 1301, 1307, 1310, 1316, 1327, 1341, 1347, 1355, 1358, 1363, 1366, 1369, 1372, 1375, 1378, 1384, 1389, 1392, 1398, 1401, 1404, 1407, 1415, 1427, 1431, 1435, 1441, 1465, 1468, 1470, 1478, 1487, 1500, 1506, 1532, 1538, 1583, 1593, 1618, 1656, 1678, 1681, 1694, 1703, 1706, 1719, 1729, 1749, 1755, 1768, 1790, 1793, 1820, 1837, 1840, 1843, 1846, 1849, 1852, 1855, 1858, 1862, 1865, 1868, 1871, 1875, 1879, 1881, 1883, 1885, 1900, 1913, 1922, 1924, 1926, 1928, 1988, 1991, 1997, 1999, 2001, 2003, 2006, 2009, 2020, 2028, 2041, 2052, 2057, 2060, 2065, 2076, 2085, 2171, 2194, 2202, 2209, 2265, 2279, 2287};
+static const uint16_t kPointsLines[] = {386, 432, 438, 455, 458, 466, 516, 533, 535, 537, 539, 542, 546, 569, 579, 599, 617, 636, 646, 651, 654, 670, 673, 681, 706, 716, 721, 731, 737, 744, 749, 754, 769, 772, 776, 785, 788, 791, 796, 799, 802, 805, 810, 822, 831, 834, 837, 844, 851, 855, 880, 887, 890, 897, 900, 906, 909, 913, 921, 929, 933, 942, 945, 948, 953, 956, 959, 962, 967, 978, 991, 994, 1001, 1008, 1012, 1022, 1033, 1070, 1093, 1097, 1106, 1117, 1152, 1175, 1179, 1199, 1216, 1223, 1229, 1239, 1247, 1253, 1262, 1268, 1271, 1276, 1279, 1282, 1285, 1288, 1291, 1297, 1302, 1305, 1315, 1323, 1326, 1332, 1335, 1341, 1352, 1366, 1372, 1380, 1383, 1388, 1391, 1394, 1397, 1400, 1403, 1409, 1414, 1417, 1423, 1426, 1429, 1432, 1440, 1452, 1456, 1460, 1466, 1490, 1493, 1495, 1503, 1512, 1525, 1531, 1557, 1563, 1608, 1618, 1643, 1681, 1703, 1706, 1719, 1728, 1731, 1744, 1754, 1774, 1780, 1793, 1815, 1818, 1845, 1862, 1865, 1868, 1871, 1874, 1877, 1880, 1883, 1887, 1890, 1893, 1896, 1900, 1904, 1906, 1908, 1910, 1925, 1938, 1947, 1949, 1951, 1953, 2013, 2016, 2022, 2024, 2026, 2028, 2031, 2034, 2045, 2053, 2066, 2077, 2082, 2085, 2090, 2101, 2110, 2196, 2219, 2227, 2234, 2290, 2304, 2312};
+enum { kPointCount = sizeof kPoints104 / sizeof *kPoints104 };
+
+static bool known(const uint16_t* table, uint16_t v) {
+  if(v == 0) return true;  // the start
+  for(int i = 0; i < kPointCount; i++)
+    if(table[i] == v) return true;
+  return false;
+}
+
+static uint16_t moved(uint16_t v) {
+  for(int i = 0; i < kPointCount; i++)
+    if(kPointsLines[i] == v) return kPoints104[i];
+  return v;
+}
+
+void dsp4_loadedOld(Dsp4* d) {
+  int depth = d->sp < 8 ? d->sp : 8;
+  bool all104 = known(kPoints104, d->resume);
+  for(int i = 0; i < depth; i++) all104 = all104 && known(kPoints104, d->stack[i]);
+  if(all104) return;
+  d->resume = moved(d->resume);
+  for(int i = 0; i < depth; i++) d->stack[i] = moved(d->stack[i]);
 }
 
 void dsp4_reset(Dsp4* d, uint64_t now) {

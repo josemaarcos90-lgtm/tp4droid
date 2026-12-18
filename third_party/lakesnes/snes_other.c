@@ -11,10 +11,13 @@
 #include "dsp.h"
 #include "statehandler.h"
 
-static const int stateVersion = 3;
+static const int stateVersion = 4;
 /*
 1: initial version
 2: change snes->cycles/syncCycle to uint64
+3: (TP4Droid 1.0) the DSP chips' state
+4: the DSP-4's resume points are fixed numbers; a version 3 state still loads, with its line
+   numbers mapped (dsp4_loadedOld)
 */
 
 typedef struct CartHeader {
@@ -185,12 +188,13 @@ bool snes_loadState(Snes* snes, uint8_t* data, int size) {
   uint32_t id = 0, version = 0, length = 0;
   sh_handleInts(sh, &id, &version, &length, NULL);
   bool cartMatch = cart_handleTypeState(snes->cart, sh);
-  if(id != 0x4653534c || version != stateVersion || length != size || !cartMatch) {
+  if(id != 0x4653534c || (version != stateVersion && version != 3) || length != size || !cartMatch) {
     sh_free(sh);
     return false;
   }
   // load data
   snes_handleState(snes, sh);
+  if(version == 3 && snes->cart->dsp4 != NULL) dsp4_loadedOld(snes->cart->dsp4);
   // finish
   sh_free(sh);
   return true;

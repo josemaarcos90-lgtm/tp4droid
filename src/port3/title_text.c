@@ -168,6 +168,7 @@ static void put_char(TgRegs* r, uint8_t c, uint16_t site) {
 // $40 on row $3C, or blanked with spaces while $68 is set. Unless $86 is set, it then
 // marks row $3C's entry at $0D04 by whether the string's length is odd.
 void Tg3TitleLine(TgRegs* r) {
+  tg_port_checkpoint_fresh = true;  // (these screens never show during a championship)
   uint16_t x = r->x, str = r->a;
   if(z(r, 0x86) == 0 && ((uint16_t) (z(r, 0x3C) - 0x0A) & 0x8000)) {
     tg_port_decline();  // the original returns through the pushed Y here

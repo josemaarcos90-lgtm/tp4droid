@@ -39,10 +39,23 @@ void md_draw_keep(MdDraw* d, const Md* md);
 void md_draw_forget(MdDraw* d);
 // False, and nothing built, until one state is kept (with one, it is the picture at any part).
 bool md_draw_between(MdDraw* d, double part, MdDrawView view);
+// A race for two: the copy of the machine with the state at `part` (as md_draw_between mixes
+// it, both players' cars too), for the caller to build and show its picture; NULL until one
+// state is kept. The copy is md_draw's own: good until the next call.
+Md* md_draw_mixed(MdDraw* d, double part);
+// The VDP of the newer state kept (md_draw_keep), as the console left it, or NULL.
+const MdVdp* md_draw_kept_vdp(const MdDraw* d);
+// A race for two drawn as player `player`'s (1 or 2) race alone, as md_draw_between does:
+// the road, the horizon and everything on them as one player's race has them, on the whole
+// screen. The race isn't changed. False if no state is kept or it isn't a race for two.
+bool md_draw_between_solo(MdDraw* d, double part, MdDrawView view, int player);
 // The picture built, (256 + 2 * margin) x 224 XRGB pixels.
 void md_draw_render(MdDraw* d, uint32_t* pixels);
 // For tests: what a line of the picture built shows of the road: where its middle is (on the
 // original screen) and the row of its texture. False above the horizon.
 bool md_draw_line(const MdDraw* d, int y, int* side, int* row);
+// For tests: sprite n of the last picture drawn (md_draw_render), in the list's order: its four
+// words, and whether it's the dashboard's. False past the last.
+bool md_draw_sprite(const MdDraw* d, int n, uint16_t w[4], bool* dash);
 
 #endif

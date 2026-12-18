@@ -69,6 +69,21 @@ struct MdDraw {
   // horizon): the original screen never shows the hole.
   uint64_t fillRows;
   uint16_t fillFrom[64], fillTo[64];
+  // A race for two drawn as one player's (md_draw_between_solo): the player (0: not that), and
+  // the VRAM of the race for two's own picture, whose plane A has each player's dashboard and
+  // car where one player's race has them, player 1's in its left half and player 2's in its right.
+  int soloOf;
+  uint8_t* twoVram;
+  uint16_t marks[3][4];   // its minimap's markers (the leader, player 1, player 2): one player's
+                          // race has two (the leader, the player as 1P)
+  // The sprites to draw, in the list's order (md_draw_render).
+  uint32_t twoA;          // where that VRAM has plane A
+  // The player's car as the race for two's own sprites, in the player's half (by tunnels and
+  // gantries): each one's x and tile word (the pose, as that picture has it).
+  struct { int x; uint16_t tile; } twoCar[4];
+  int twoCars;
+  struct Sprite { uint16_t w[4]; bool dash, two, car; } sprite[130];
+  int sprites;
 };
 
 MdDraw* md_draw_create(const uint8_t* rom, size_t size) {
@@ -82,6 +97,7 @@ MdDraw* md_draw_create(const uint8_t* rom, size_t size) {
 void md_draw_free(MdDraw* d) {
   if(d == NULL) return;
   md_free(d->md);
+  free(d->twoVram);
   free(d);
 }
 
@@ -297,6 +313,7 @@ static void build(MdDraw* d, MdDrawView view, int fall, bool smooth) {
   if(view.margin < 0) view.margin = 0;
   if(view.margin > (kMaxWidth - 256) / 2) view.margin = (kMaxWidth - 256) / 2;
   d->view = view;
+  d->soloOf = 0;
   md_port_view = (MdPortView) {.margin = view.margin, .bottom = view.full ? kLines - kFirst - kGameLines : 0,
                                .smooth = smooth};
   md_port_raceFrame(md);
@@ -422,28 +439,37 @@ static void mixDistance(MdDraw* d, uint32_t at, double part) {
   set(d->md->ram, at, 4, (uint32_t) v);
 }
 
-bool md_draw_between(MdDraw* d, double part, MdDrawView view) {
+// A player's car, by its first variable (-$6B3E player 1's, -$66E6 player 2's): what the race
+// frame reads of what the logic moves.
+static void mixCar(MdDraw* d, int32_t car, double part) {
+  mixDistance(d, V(car), part);            // along the track,
+  mixDistance(d, V(car + 8), part);        // ... its last place on it,
+  mixWord(d, V(car + 4), part, 0x80);      // across it,
+  mixWord(d, V(car + 0xC), part, 0x80);
+  mixWord(d, V(car + 0xA4), part, 0x80);
+  mixByte(d, V(car + 0xA6), part);         // up in the air,
+  mixWord(d, V(car + 0x36), part, 0x200);  // and slanted there
+  mixWord(d, V(car + 0x14), part, 0x200);  // the near scenery's scroll and the sky's
+  mixWord(d, V(car + 0x16), part, 0x200);
+}
+
+// The state at `part` of the way, taken into the copy; the rain's rows fallen to *fall.
+static bool mix(MdDraw* d, double part, double* fall) {
   if(d->states == 0) return false;
   const Kept *to = &d->kept[d->last], *from = d->states == 2 ? &d->kept[d->last ^ 1] : to;
   if(part >= 1 || d->states == 1) from = to;
   if(part < 0) part = 0;
   take(d, from->ram, &from->vdp, from->d, from->a);
-  double fall = from->fall;
-  // When the view lets go of the car or takes it back ($88A2: -$6B24 at 2, -$6BA2 negative;
+  *fall = from->fall;
+  bool two = get(from->ram, V(-0x6B6A), 2) != 0;
+  // When the view lets go of a car or takes it back ($88A2: +$1A at 2, -$6BA2 negative;
   // past the finish line the car goes on alone) there is nothing in between.
   bool held = get(from->ram, V(-0x6B24), 2) != get(to->ram, V(-0x6B24), 2)
+    || (two && get(from->ram, V(-0x66CC), 2) != get(to->ram, V(-0x66CC), 2))
     || (from->ram[V(-0x6BA2)] & 0x80) != (to->ram[V(-0x6BA2)] & 0x80);
   if(from != to && !held) {
-    // What the race frame reads of what the logic moves.
-    mixDistance(d, V(-0x6B3E), part);      // the car: along the track,
-    mixDistance(d, V(-0x6B36), part);      // ... its last place on it,
-    mixWord(d, V(-0x6B3A), part, 0x80);    // across it,
-    mixWord(d, V(-0x6B32), part, 0x80);
-    mixWord(d, V(-0x6A9A), part, 0x80);
-    mixByte(d, V(-0x6A98), part);          // up in the air,
-    mixWord(d, V(-0x6B08), part, 0x200);   // and slanted there
-    mixWord(d, V(-0x6B2A), part, 0x200);   // the near scenery's scroll and the sky's
-    mixWord(d, V(-0x6B28), part, 0x200);
+    mixCar(d, -0x6B3E, part);
+    if(two) mixCar(d, -0x66E6, part);
     // The opponents: an entry is the same car all along (when one is passed by another
     // the two swap speeds, not places).
     int cars = (int16_t) ram16(d->md, V(-0x628A)) + 1;
@@ -458,10 +484,116 @@ bool md_draw_between(MdDraw* d, double part, MdDrawView view) {
       mixWord(d, V(-0x5CD2) + 16 * i + 2, part, 0x400);
     }
     double by = to->fall - from->fall;
-    fall += (by < 0 ? by + 256 : by) * part;
+    *fall += (by < 0 ? by + 256 : by) * part;
   }
+  return true;
+}
+
+bool md_draw_between(MdDraw* d, double part, MdDrawView view) {
+  double fall;
+  if(!mix(d, part, &fall)) return false;
   build(d, view, (int) fall & 255, true);
   return true;
+}
+
+// The race frame of the copy and its upload: the picture sent to the VDP.
+static void frameAndUpload(Md* md, MdPortView view) {
+  md_port_view = view;
+  md_port_raceFrame(md);
+  md_port_view = (MdPortView) {0};
+  md->vdp.reg[1] |= 0x10;        // $4714 allows the DMAs before it calls the upload
+  md->cpu.a[6] = 0xC00000;
+  md_port_upload(md);
+}
+
+static void put16(Md* md, int32_t off, uint16_t v) {
+  md->ram[V(off)] = (uint8_t) (v >> 8);
+  md->ram[V(off) + 1] = (uint8_t) v;
+}
+
+static void swap(uint8_t* a, uint8_t* b, int n) {
+  for(int i = 0; i < n; i++) { uint8_t t = a[i]; a[i] = b[i]; b[i] = t; }
+}
+
+// The player's car in a race for two's sprites (by tunnels, gantries and the finish line it
+// draws player 2's car so, the turned car's tiles at $2E9 on and plane A's car left straight):
+// 4 by 4 tiles at $2D9 to $338, palette 1 (the rival's car near it has palette 3), in the
+// player's half of the screen.
+static void carSprites(MdDraw* d, const MdVdp* v, int player) {
+  d->twoCars = 0;
+  uint32_t sat = (uint32_t) (v->reg[5] & 0x7F) << 9;
+  int n = 0;
+  for(int i = 0; i < 80; i++) {
+    uint32_t o = (sat + 8u * (uint32_t) n) & 0xFFFF;
+    int y = ((v->vram[o] << 8 | v->vram[o + 1]) & 0x3FF) - 128;
+    uint16_t tile = (uint16_t) (v->vram[o + 4] << 8 | v->vram[o + 5]);
+    int t = tile & 0x7FF;
+    if((v->vram[o + 2] & 15) == 15 && t >= 0x2D9 && t < 0x339 && (tile >> 13 & 3) == 1 && (y >= 112) == (player == 2) && d->twoCars < 4) {
+      d->twoCar[d->twoCars].x = (v->vram[o + 6] << 8 | v->vram[o + 7]) & 0x1FF;
+      d->twoCar[d->twoCars++].tile = tile;
+    }
+    n = v->vram[o + 3] & 0x7F;
+    if(n == 0) break;
+  }
+}
+
+bool md_draw_between_solo(MdDraw* d, double part, MdDrawView view, int player) {
+  if(player != 1 && player != 2) return false;
+  if(d->twoVram == NULL && (d->twoVram = malloc(sizeof d->md->vdp.vram)) == NULL) return false;
+  double fall;
+  if(!mix(d, part, &fall)) return false;
+  Md* md = d->md;
+  if(ram16(md, V(-0x6B6A)) == 0) return false;
+  // The race for two's own picture: its plane A (the dashboards and the cars) as the console
+  // last uploaded it, in the newer state. Not as this copy's race frame and upload build it
+  // again: the console sends a car's tiles and its dashboard's pieces over several frames
+  // (one car a frame, $E4A0, when no picture is ready), so the copy's plane A could hold the
+  // tiles of an older picture under the new map: a crashing car in pieces, the car's pose and
+  // the dashboard stuck, as seen on a device (teste18). The car turns at the console's pace,
+  // as in the original screen for two.
+  frameAndUpload(md, (MdPortView) {.smooth = true});
+  const Kept* last = &d->kept[d->last];
+  memcpy(d->twoVram, last->vdp.vram, sizeof last->vdp.vram);
+  d->twoA = baseOf(&last->vdp, 0);
+  carSprites(d, &last->vdp, player);
+  // The minimap's markers for player 1's half ($FE8A at $FF8B76; player 2's are lower down),
+  // from the copy's race frame: where one player's race has its map.
+  for(int i = 0; i < 3; i++)
+    for(int k = 0; k < 4; k++) d->marks[i][k] = ram16(md, 0x8B76u + 8u * (uint32_t) i + 2u * (uint32_t) k);
+  // The same state again, as one player's race: player 2's variables are player 1's $458
+  // bytes on, so for player 2 the two blocks swap; then the flags and tables of a race for one.
+  mix(d, part, &fall);
+  if(player == 2) {
+    swap(md->ram + V(-0x6B3E), md->ram + V(-0x66E6), 0x458);
+    // Not the player's own: each car's number (+$A6), by which the cars list knows whose car
+    // is the player's (drawn in plane A) and whose is drawn as a sprite, and the cars'
+    // pictures in that list (-$6D62, 10 bytes a car), which follow the numbers.
+    swap(md->ram + V(-0x6A98), md->ram + V(-0x6640), 2);
+    uint32_t cars = ram32(md, V(-0x6D62));
+    if(cars >= 0xFF0000 && (cars & 0xFFFF) + 20 <= 0x10000) swap(md->ram + (cars & 0xFFFF), md->ram + (cars & 0xFFFF) + 10, 10);
+    // Nor the road's background colour and the one before it (-$685C, -$685A), which the
+    // upload sends to the CRAM: the words $458 bytes on are something else of player 2's.
+    swap(md->ram + V(-0x685C), md->ram + V(-0x6404), 4);
+  }
+  put16(md, -0x6B6A, 0);
+  put16(md, -0x6B68, 0);
+  put16(md, -0x6C4C, 200);                  // the road goes up to the top of 200 lines, not 96
+  if(ram16(md, V(-0x61E8)) == 0x3D92) {    // the road's scale tables: one player's
+    put16(md, -0x61E8, 0x3C92);
+    put16(md, -0x61EC, 0x3A92);
+  }
+  build(d, view, (int) fall & 255, true);
+  d->soloOf = player;
+  return true;
+}
+
+const MdVdp* md_draw_kept_vdp(const MdDraw* d) {
+  return d->states ? &d->kept[d->last].vdp : NULL;
+}
+
+Md* md_draw_mixed(MdDraw* d, double part) {
+  double fall;
+  return mix(d, part, &fall) ? d->md : NULL;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -501,9 +633,24 @@ static void drawB(const MdDraw* d, const DrawLine* l, uint32_t base, Out* o) {
   }
 }
 
+// Plane A's pixel in the race for two's VRAM.
+static int twoPixel(const MdDraw* d, uint32_t base, int x, int y) {
+  const uint8_t* vram = d->twoVram;
+  uint32_t o = base + 2u * (uint32_t) ((y >> 3) * 64 + (x >> 3));
+  uint16_t e = (uint16_t) (vram[o & 0xFFFF] << 8 | vram[(o + 1) & 0xFFFF]);
+  int tx = e & 0x0800 ? 7 - (x & 7) : x & 7, ty = e & 0x1000 ? 7 - (y & 7) : y & 7;
+  uint8_t b = vram[((uint32_t) (e & 0x7FF) * 32 + (uint32_t) (ty * 4 + (tx >> 1))) & 0xFFFF];
+  int px = tx & 1 ? b & 15 : b >> 4;
+  return px == 0 ? -1 : (e >> 13 & 3) * 16 + px + (e & 0x8000 ? 0x100 : 0);
+}
+
 static void drawA(const MdDraw* d, const DrawLine* l, uint32_t base, Out* o) {
   int margin = d->view.margin;
   if(l->useA == A_NONE) return;
+  // A race for two as one player's: the player's dashboard and car from its half of the race
+  // for two's plane A, the car between the dashboard's two sides (columns 72 to 175).
+  bool two = d->soloOf && (l->useA == A_DASH || l->useA == A_CAR);
+  int half = d->soloOf == 2 ? 256 : 0;
   for(int x = 0; x < o->width; x++) {
     int px = x - margin;   // on the original screen
     switch(l->useA) {
@@ -520,37 +667,104 @@ static void drawA(const MdDraw* d, const DrawLine* l, uint32_t base, Out* o) {
         break;
       default: break;
     }
-    int c = planePixel(d, 0, base, (px - l->hsA) & 511, l->rowA);
+    int c;
+    if(two) {
+      bool car = px >= 72 && px < 176;
+      if(car != (l->useA == A_CAR)) continue;
+      c = twoPixel(d, base, (half + px) & 511, l->rowA);
+    } else {
+      c = planePixel(d, 0, base, (px - l->hsA) & 511, l->rowA);
+    }
     if(c >= 0) put(o, x, c & 0x100 ? R_A_HIGH : R_A, c & 63);
   }
 }
 
 // The list, the nearest first, as the VDP goes through it: a sprite at x 0 after another one
 // on the same line hides the rest of the list there (what a hill's crest covers).
+// The sprites, in the list's order. A race for two drawn as one player's: its minimap's three
+// markers instead of the two of one player's race (the last two the dashboard adds, $F37E).
+static void listSprites(MdDraw* d) {
+  d->sprites = 0;
+  for(int n = d->first; n < 127; n++) {
+    if(d->soloOf && n == d->dash && d->world - d->dash >= 2) {
+      for(int i = 0; i < 3; i++) {
+        struct Sprite* s = &d->sprite[d->sprites++];
+        memcpy(s->w, d->marks[i], sizeof s->w);
+        s->dash = s->two = true;
+        s->car = false;
+      }
+      n++;
+      continue;
+    }
+    struct Sprite* s = &d->sprite[d->sprites++];
+    for(int k = 0; k < 4; k++) s->w[k] = ram16(d->md, d->list + 8u * (uint32_t) n + 2u * (uint32_t) k);
+    s->dash = n >= d->dash && n < d->world;
+    s->two = s->car = false;
+    // The player's own car as sprites (by tunnels and gantries, where plane A has the
+    // structure): one player's race puts its tiles, as it's turned, at $2D9; a race for two keeps
+    // there one picture, and each player's turned car elsewhere. Its plane A has the car right.
+    uint16_t c = s->w[2] & 0x7FF;
+    // Palette 1: the player's; the rival's car near it takes tiles from $2E9 too, palette 3.
+    if(d->soloOf && !s->dash && c >= 0x2D9 && c < 0x309 && (s->w[1] >> 8 & 15) == 15 && (s->w[2] >> 13 & 3) == 1) {
+      // When the race for two has the car as sprites too, its plane A has it straight: the
+      // pose is in those sprites' tiles (teste19, by tunnels and the finish line). The
+      // nearest across.
+      int best = -1;
+      for(int i = 0; i < d->twoCars; i++) {
+        int dx = abs(d->twoCar[i].x - (s->w[3] & 0x1FF));
+        if(dx < 16 && (best < 0 || dx < abs(d->twoCar[best].x - (s->w[3] & 0x1FF)))) best = i;
+      }
+      if(best >= 0) {
+        s->w[2] = d->twoCar[best].tile;
+        s->two = true;
+      } else {
+        s->car = true;
+      }
+    }
+    // Player 2's race messages: in a race for two their tiles are $12 on from player 1's
+    // ($100B4, messages.c), in the race for two's VRAM.
+    uint16_t t = s->w[2] & 0x7FF;
+    if(d->soloOf == 2 && !s->dash && t >= 0x1A9 && t < 0x1A9 + 0x12) {
+      s->w[2] = (uint16_t) (s->w[2] + 0x12);
+      s->two = true;
+    }
+  }
+}
+
 static void drawSprites(const MdDraw* d, int y, Out* o) {
   const Md* md = d->md;
   int margin = d->view.margin;
   int drawn = 0;
   bool other = false;
-  for(int n = d->first; n < 127; n++) {
-    if(d->view.strict && (drawn == 16 || n - d->first >= 64)) return;
-    uint32_t s = d->list + 8u * (uint32_t) n;
-    int top = (ram16(md, s) & 0x1FF) - 128;
-    uint16_t size = ram16(md, s + 2);
+  for(int n = 0; n < d->sprites; n++) {
+    if(d->view.strict && (drawn == 16 || n >= 64)) return;
+    const struct Sprite* s = &d->sprite[n];
+    int top = (s->w[0] & 0x1FF) - 128;
+    uint16_t size = s->w[1];
     int w = (size >> 10 & 3) + 1, h = (size >> 8 & 3) + 1;
     if(y < top || y >= top + h * 8) continue;
-    int at = (int16_t) ram16(md, s + 6);
+    int at = (int16_t) s->w[3];
     if(at == 0) { if(other) return; } else other = true;
     drawn++;
-    uint16_t tile = ram16(md, s + 4);
+    uint16_t tile = s->w[2];
+    const uint8_t* vram = s->two ? d->twoVram : md->vdp.vram;
     int left = at - 128 + margin;
-    if(n >= d->dash && n < d->world) left = at < 256 ? at - 128 : at - 128 + 2 * margin;
+    if(s->dash) left = at < 256 ? at - 128 : at - 128 + 2 * margin;
     int ty = tile & 0x1000 ? h * 8 - 1 - (y - top) : y - top;
     int rank = tile & 0x8000 ? R_SPRITE_HIGH : R_SPRITE;
+    if(s->car) {
+      // From the race for two's plane A, where the car is where these sprites are, from line 56.
+      int half = d->soloOf == 2 ? 256 : 0;
+      for(int x = 0; x < w * 8; x++) {
+        int c = twoPixel(d, d->twoA, (half + at - 128 + x) & 511, 56 + y - top);
+        if(c >= 0) put(o, left + x, rank, c & 63);
+      }
+      continue;
+    }
     for(int x = 0; x < w * 8; x++) {
       int tx = tile & 0x0800 ? w * 8 - 1 - x : x;
       uint32_t t = (uint32_t) ((tile & 0x7FF) + (tx >> 3) * h + (ty >> 3)) * 32;
-      uint8_t b = md->vdp.vram[(t + (uint32_t) ((ty & 7) * 4 + ((tx & 7) >> 1))) & 0xFFFF];
+      uint8_t b = vram[(t + (uint32_t) ((ty & 7) * 4 + ((tx & 7) >> 1))) & 0xFFFF];
       int c = tx & 1 ? b & 15 : b >> 4;
       if(c) put(o, left + x, rank, (tile >> 13 & 3) * 16 + c);
     }
@@ -561,6 +775,7 @@ void md_draw_render(MdDraw* d, uint32_t* pixels) {
   const MdVdp* v = &d->md->vdp;
   int width = 256 + 2 * d->view.margin;
   uint32_t a = baseOf(v, 0), b = baseOf(v, 1);
+  listSprites(d);
   Out o;
   o.width = width;
   for(int y = 0; y < kLines; y++, pixels += width) {
@@ -575,6 +790,13 @@ void md_draw_render(MdDraw* d, uint32_t* pixels) {
     drawSprites(d, y, &o);
     for(int x = 0; x < width; x++) pixels[x] = d->colours[o.colour[x]];
   }
+}
+
+bool md_draw_sprite(const MdDraw* d, int n, uint16_t w[4], bool* dash) {
+  if(n < 0 || n >= d->sprites) return false;
+  memcpy(w, d->sprite[n].w, sizeof d->sprite[n].w);
+  *dash = d->sprite[n].dash;
+  return true;
 }
 
 bool md_draw_line(const MdDraw* d, int y, int* side, int* row) {

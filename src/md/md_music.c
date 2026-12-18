@@ -196,6 +196,9 @@ void md_music_render(MdMusic* m, int16_t* stereo, int frames, int rate) {
 }
 
 // Saving: the whole state but the ROM copy and the Z80's links back here.
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(MdMusic) == 9944, "the saved championships have it (md_tg2_save_state)");
+#endif
 int md_music_save(const MdMusic* m, uint8_t* data) {
   if(data) memcpy(data, m, sizeof *m);
   return (int) sizeof *m;

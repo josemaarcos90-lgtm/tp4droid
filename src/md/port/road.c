@@ -185,11 +185,12 @@ void md_port_roadP2(Md* md) { roadFor(md, -0x666A, -0x660A, -0x6674, -0x664A); }
 // hill or a bend moves by steps of a line, at 60 steps a second near 200 km/h. What comes
 // after it takes the place in full. Here the lines are the mix of the ones from the car's line
 // and from the next, by how far between the two it is. Only memory changes.
-void md_port_roadBetween(Md* md) {
+// Player 2's (a race for two) is the same with its own place, segment, count and horizon.
+static void roadBetween(Md* md, int32_t posOff, int32_t segOff, int32_t countOff, int32_t horizonOff, void (*road)(Md*)) {
   enum { kLines = 129 };
-  const uint32_t table = (md->cpu.a[3] - 0x71B4) & 0xFFFFFFu, pos = (md->cpu.a[3] - 0x6AC2) & 0xFFFFFFu;
-  const uint32_t count = (md->cpu.a[3] - 0x6ACC) & 0xFFFFFFu, horizon = (md->cpu.a[3] - 0x6AA2) & 0xFFFFFFu;
-  const uint32_t segment = (md->cpu.a[3] - 0x6A62) & 0xFFFFFFu;
+  const uint32_t table = (md->cpu.a[3] - 0x71B4) & 0xFFFFFFu, pos = (md->cpu.a[3] + (uint32_t) posOff) & 0xFFFFFFu;
+  const uint32_t count = (md->cpu.a[3] + (uint32_t) countOff) & 0xFFFFFFu, horizon = (md->cpu.a[3] + (uint32_t) horizonOff) & 0xFFFFFFu;
+  const uint32_t segment = (md->cpu.a[3] + (uint32_t) segOff) & 0xFFFFFFu;
   const uint32_t at = md_read32(md, pos), entry = md_read32(md, segment);
   const int part = (int) (at & 0xFFF);
   if(part == 0) return;
@@ -203,7 +204,7 @@ void md_port_roadBetween(Md* md) {
     for(int k = 0; k < 4; k++) here[i][k] = (int16_t) md_read16(md, table + 8u * (uint32_t) i + 2u * (uint32_t) k);
   md_write32(md, pos, at + 0x1000);
   if((at & 0xF000) == 0xF000) md_write32(md, segment, entry + 16);
-  md_port_roadP1(md);
+  road(md);
   md_write32(md, pos, at);
   md_write32(md, segment, entry);
   int next = md_read16(md, count);
@@ -368,3 +369,6 @@ static void linesFor(Md* md, int32_t out, int32_t count, int32_t pos) {
 
 void md_port_linesP1(Md* md) { linesFor(md, -0x7DB4, -0x6ACC, -0x6AC2); }
 void md_port_linesP2(Md* md) { linesFor(md, -0x77B4, -0x6674, -0x666A); }
+
+void md_port_roadBetween(Md* md) { roadBetween(md, -0x6AC2, -0x6A62, -0x6ACC, -0x6AA2, md_port_roadP1); }
+void md_port_roadBetweenP2(Md* md) { roadBetween(md, -0x666A, -0x660A, -0x6674, -0x664A, md_port_roadP2); }

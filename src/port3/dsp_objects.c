@@ -8,6 +8,8 @@
 // register $C000 in the data bank the callers set ($30-$3F).
 
 #include "../port/port.h"
+#include "dsp4.h"
+#include "ppu.h"
 
 static uint16_t dp(const TgRegs* r, uint8_t o) { return ram16((uint16_t) (r->d + o)); }
 static void dp_set(const TgRegs* r, uint8_t o, uint16_t v) { ram16_set((uint16_t) (r->d + o), v); }
@@ -32,31 +34,91 @@ static void buf_set(uint8_t db, uint16_t y, uint16_t v) { tg_bus_write16((uint32
 int tg3_obj_order;
 uint16_t tg3_obj_ident;
 bool tg3_obj_ghost;  // the ghost car's pieces: drawn see-through (scenery_loop.c)
+bool tg3_obj_lifted;  // the object floats above the next one sent, its shadow (scenery.c)
+static bool g_flat;  // the object lies flat on the road (Tg3SendObjectFlat)
 static uint16_t g_first, g_anchor;
 static bool g_anchored;
 static void piece_line(uint16_t y, uint16_t pos) {
   (void) y;
   if(!g_anchored) g_anchor = pos, g_anchored = true;
 }
+// Widescreen: the pieces past the 128th of each sprite list, which the PPU shows after the
+// list's own (ppu.h PpuObjExtra). While a pass of the race's objects goes on (scenery_loop.c)
+// and the chip is roomy, a full buffer goes on into the list's extras instead of ending the
+// pass; g_extra is that list once its buffer is full.
+PpuObjExtra tg3_obj_extra[PPU_EXTRA_LISTS];
+static PpuObjExtra* g_extraList;  // the pass's list, when it may have extras
+static PpuObjExtra* g_extra;
+static uint16_t g_xfirst;  // the object's first extra entry
+
+void tg3_extra_pass(uint16_t limit, bool on) {
+  g_extra = NULL;
+  g_extraList = NULL;
+  uint16_t k = (uint16_t) ((limit - 0x200) / 0x220);
+  if(k >= PPU_EXTRA_LISTS) return;
+  PpuObjExtra* e = &tg3_obj_extra[k];
+  e->n = 0;
+  e->at = (uint16_t) (0x1576 + limit - 0x200);
+  if(on) g_extraList = e;
+}
+
+void tg3_extra_pass_end(void) {
+  g_extra = NULL;
+  g_extraList = NULL;
+}
+
+bool tg3_extra_on(void) { return g_extra != NULL; }
+
+bool tg3_extra_begin(void) {
+  if(g_extraList == NULL || !dsp4_roomy) return false;
+  g_extra = g_extraList;
+  return true;
+}
+
+bool tg3_extra_piece(uint16_t pos, uint16_t tile) {
+  PpuObjExtra* e = g_extra;
+  if(e->n >= PPU_EXTRA_OBJS) return false;
+  // The chip's high table holds the buffer's 128 sprites, so its k-th sprite past them is
+  // this list's k-th extra one (it may have placed it already, running on ahead).
+  int k = e->n++, h = k;
+  e->oam[k * 2] = pos;
+  e->oam[k * 2 + 1] = tile;
+  e->high[k] = h < dsp4_extras && h < DSP4_EXTRA ? dsp4_extraHigh[h] : 0;
+  e->ground[k] = -32768;  // PPU_NO_GROUND, until object_lines
+  e->flag[k] = 0;
+  e->ident[k] = 0;
+  e->anchorX[k] = e->anchorY[k] = 0;
+  return e->n < PPU_EXTRA_OBJS;
+}
+
 static void object_lines(uint16_t end) {
   uint16_t ident = tg3_obj_ident;
   tg3_obj_ident = 0;
-  if(end == g_first) return;
+  uint16_t xn = g_extra ? g_extra->n : 0;
+  if(end == g_first && xn == g_xfirst) return;
+  uint8_t flags = (uint8_t) ((tg3_obj_ghost ? 1 : 0) | (g_flat ? 8 : 0) | (tg3_obj_lifted ? 16 : 0));  // PPU_OBJ_GHOST, _FLAT, _LIFTED
   for(uint16_t y = g_first; y != end && y < TG3_LISTS; y = (uint16_t) (y + 4)) {
     uint16_t a = (0x1576 + y) & 0x1FFF;
     tg_port_obj_grounds[a] = (int16_t) tg3_obj_order;
     tg_port_obj_idents[a] = ident;
     tg_port_obj_ax[a] = (int16_t) (g_anchor & 0xFF);
     tg_port_obj_ay[a] = (int16_t) (g_anchor >> 8);
-    tg_port_obj_flags[a] = tg3_obj_ghost ? 1 : 0;  // PPU_OBJ_GHOST
+    tg_port_obj_flags[a] = flags;
+  }
+  for(uint16_t k = g_xfirst; k < xn; k++) {
+    g_extra->ground[k] = (int16_t) tg3_obj_order;
+    g_extra->ident[k] = ident;
+    g_extra->anchorX[k] = (int16_t) (g_anchor & 0xFF);
+    g_extra->anchorY[k] = (int16_t) (g_anchor >> 8);
+    g_extra->flag[k] = flags;
   }
   tg3_obj_order--;
 }
 
 // One run of the shape list: each entry (three words) is sent, and the pieces the chip
 // answers with are collected until it sends 0. A zero entry ends the run. Returns false
-// when the buffer filled up (at the limit in $1A): the rest of the answer is read and
-// dropped.
+// when the buffer filled up (at the limit in $1A; widescreen: and the extra entries after
+// it): the rest of the answer is read and dropped.
 static bool send_run(TgRegs* r, uint32_t list, uint16_t* x, uint16_t* y) {
   uint16_t w = tg_read16(list + *x);
   dsp_put(w);
@@ -65,13 +127,20 @@ static bool send_run(TgRegs* r, uint32_t list, uint16_t* x, uint16_t* y) {
     dsp_put(tg_read16(list + (uint16_t) (*x + 4)));
     dsp_wait();
     while(dsp_get() != 0) {
+      if(g_extra) {
+        uint16_t pos = dsp_get();
+        piece_line(*y, pos);
+        if(!tg3_extra_piece(pos, dsp_get())) return false;
+        dsp_wait();
+        continue;
+      }
       *y = (uint16_t) (*y + 2);
       uint16_t pos = dsp_get();
       buf_set(r->db, *y, pos);
       piece_line(*y, pos);
       *y = (uint16_t) (*y + 2);
       buf_set(r->db, *y, dsp_get());
-      if(*y == dp(r, 0x1A)) return false;
+      if(*y == dp(r, 0x1A) && !tg3_extra_begin()) return false;
       dsp_wait();
     }
     r->v = *x < 0x8000 && (uint16_t) (*x + 6) >= 0x8000;  // TXA; CLC; ADC #6
@@ -98,6 +167,7 @@ static void send_shape(TgRegs* r, uint32_t list) {
   g_dr = (uint32_t) r->db << 16 | 0x8000;
   uint16_t x = r->x, y = dp(r, 0x84);
   g_first = y;
+  g_xfirst = g_extra ? g_extra->n : 0;
   g_anchored = false;
   if(!send_run(r, list, &x, &y)) {
     drain();
@@ -115,7 +185,7 @@ static void send_shape(TgRegs* r, uint32_t list) {
     }
   }
   dp_set(r, 0x84, y);
-  if(tg_port_wide_margin || tg_port_interp || tg_port_ghost) object_lines(y);
+  if(tg_port_wide_margin || tg_port_interp || tg_port_ghost || tg_port_solo_view || tg_port_smooth_hills) object_lines(y);
   else tg3_obj_ident = 0;
   r->x = x;
   r->y = y;
@@ -129,6 +199,31 @@ void Tg3SendShapeRam(TgRegs* r) { send_shape(r, 0x7F0000); }
 
 // $02:DEA8: the same for a shape from the ROM (bank $86).
 void Tg3SendShapeRom(TgRegs* r) { send_shape(r, 0x860000); }
+
+// The identities given in this picture so far (send_object).
+static struct { uint16_t used[96]; int usedCount, lastOrder; } g_ids = { {0}, 0, -1 }, g_idsKept;
+
+// One player's view of a 2-player race (solo_view.c) runs the scenery again for that
+// player's 1-player view, on a copy of the game's state: what the passes here keep goes
+// back afterwards.
+void tg3_obj_keep(bool restore) {
+  static int order;
+  static uint16_t ident;
+  static bool ghost, lifted;
+  if(restore) {
+    g_ids = g_idsKept;
+    tg3_obj_order = order;
+    tg3_obj_ident = ident;
+    tg3_obj_ghost = ghost;
+    tg3_obj_lifted = lifted;
+    return;
+  }
+  g_idsKept = g_ids;
+  order = tg3_obj_order;
+  ident = tg3_obj_ident;
+  ghost = tg3_obj_ghost;
+  lifted = tg3_obj_lifted;
+}
 
 // An object: four words from its slot ($14) in the tables at $7E:35EC-39EC, the view
 // offsets ($20, $22), its flags, then its shape (frame $24's entry, through the object's
@@ -151,8 +246,18 @@ static void send_object(TgRegs* r, uint32_t t0, uint32_t t1, uint32_t t2, uint32
   base = tg_pull16();
   r->c = false;
   r->x = adc16(r, base, tg_read16(0x860002 + i));
-  // A piece of scenery: its record in the track's list and its side offset.
-  tg3_obj_ident = (uint16_t) (0x8000 | ((dp(r, 0x1C) * 31u + dp(r, 0x20)) & 0x7FFF));
+  // A piece of scenery: its record in the track's list and its side offset. Two objects of
+  // a picture can come to the same (a tree on each side of the road), and the PPU would take
+  // them for one, its pieces spread across the road, and move them by that: the trees jumped
+  // about and bits of them flew. The second gets its own, the same in each picture (they
+  // come in the same order).
+  if(tg3_obj_order > g_ids.lastOrder) g_ids.usedCount = 0;  // a new picture (the order counts down)
+  g_ids.lastOrder = tg3_obj_order;
+  uint16_t key = (uint16_t) ((dp(r, 0x1C) * 31u + dp(r, 0x20)) & 0x7FFF);
+  unsigned same = 0;
+  for(int i = 0; i < g_ids.usedCount; i++) same += g_ids.used[i] == key;
+  if(g_ids.usedCount < 96) g_ids.used[g_ids.usedCount++] = key;
+  tg3_obj_ident = (uint16_t) (0x8000 | ((key + same * 0x2E5Bu) & 0x7FFF));
   send_shape(r, 0x7F0000);
 }
 
@@ -161,7 +266,14 @@ void Tg3SendObject(TgRegs* r) {
   send_object(r, 0x7E386C, 0x7E38EC, 0x7E35EC, 0x7E37EC, dp(r, 0x26) | dp(r, 0x3A));
 }
 
+// $02:CAE5: the same with the first word from $7E:37EC (solo_view.c's pass, scenery_loop.c).
+void tg3_send_object_cae5(TgRegs* r) {
+  send_object(r, 0x7E37EC, 0x7E38EC, 0x7E35EC, 0x7E37EC, dp(r, 0x26) | dp(r, 0x3A));
+}
+
 // $02:D988: the same object flat on the road (flag $1000), placed by the road's own height.
 void Tg3SendObjectFlat(TgRegs* r) {
+  g_flat = true;
   send_object(r, 0x7E386C, 0x7E38EC, 0x7E366C, 0x7E386C, dp(r, 0x26) | 0x1000);
+  g_flat = false;
 }

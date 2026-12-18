@@ -17,6 +17,7 @@
 #include "input_script.h"
 #include "md/md_music.h"
 #include "md/md_rumble.h"
+#include "rear_warning.h"
 #include "netplay.h"
 #include "port/port.h"
 #include "rom.h"
@@ -70,7 +71,12 @@ static char* androidPrefPath(const char* org, const char* app) {
 #include <jni.h>
 // The launcher's touch controls (GameActivity / TouchControls): the SNES buttons held on the
 // screen, as a TG_BTN_* mask for player 1, and a request to open the options menu.
-static SDL_AtomicInt touchButtons, touchMenu;
+static SDL_AtomicInt touchButtons, touchMenu, touchShown;
+JNIEXPORT void JNICALL Java_io_github_cricastrocoli_tp4droid_GameActivity_nativeTouchShown(JNIEnv* env, jclass cls, jboolean shown) {
+  (void) env;
+  (void) cls;
+  SDL_SetAtomicInt(&touchShown, shown);
+}
 JNIEXPORT void JNICALL Java_io_github_cricastrocoli_tp4droid_GameActivity_nativeTouch(JNIEnv* env, jclass cls, jint mask) {
   (void) env; (void) cls;
   SDL_SetAtomicInt(&touchButtons, mask);
@@ -202,7 +208,7 @@ static struct {
   TgGameId gameId;  // which of the three games the ROM is
   bool plain;  // no Top Gear 1 extras: --original, or Top Gear 2 / 3000 (not there yet)
   bool smoothOk;  // smooth motion: the C port runs the race
-  bool highFpsOk;  // high frame rate: not Top Gear 3000 (its pictures in between break the cars and move the scenery)
+  bool highFpsOk;  // high frame rate: the C ports and the Mega Drive game
   bool extrasOk;  // side by side (TG1, TG2 so far)
   bool autoSaveOk;  // auto-save: the C ports (not with --original)
   bool ghostOk;  // the ghost car: the C ports
@@ -210,6 +216,7 @@ static struct {
   bool smooth;  // enhancement: race logic every frame instead of every third (F6, --smooth)
   bool recordedSmooth;
   bool highFps;  // enhancement: in-between frames at the display's rate (Shift+F6, --high-fps)
+  int recordedHighFps;  // as written to the recording (off at its start, as replays take it)
   bool vsync;  // wait for the display's refresh before showing a picture (Tab menu, --no-vsync); on by default
   bool vsyncNow;  // what the renderer was last set to
   bool fullView;  // enhancement: 1-player races fill the whole screen (F9, --full-view)
@@ -219,8 +226,13 @@ static struct {
   bool mapTop;  // full view: the map at the top left instead of above the gear
   bool speedBottom;  // full view: the speedometer and timer at the bottom right
   bool wide;  // enhancement: races drawn as wide as the window (F10, --wide)
+  bool camSmooth;  // enhancement (the SNES games): hills move the horizon gently
   bool sideBySide;  // enhancement: 2-player widescreen views side by side (F12, --side-by-side)
   bool recordedSideBySide;
+  bool netSolo;  // network races: only this device's player's view, over the whole screen
+  bool netInset;  // ... with the other player's in a small window
+  SDL_Texture* insetTexture;
+  bool insetShown;
   bool ghost;  // enhancement: race against your best race on each course (F1, --ghost)
   bool modernControls;  // analog steering, accelerator and brake in races (TG_STEER_MASK), all three games
   int stickDead;  // modern controls: the stick's dead zone, in % of its travel (1-25)
@@ -234,10 +246,16 @@ static struct {
   bool rearWarning;  // enhancement (Top Gear): an arrow for a car closing in from behind
   bool recordedGhost;
   char ghostPath[2400];  // where the best races are kept; empty when there is nowhere
+  bool bestTimes;  // enhancement (Top Gear): the course preview shows your own best times
+  char bestTimesPath[2400];
   bool autoSave;  // enhancement: countries reached are remembered between sessions (Shift+F1, --auto-save)
   uint8_t saved[3];  // the countries open at each skill level, as saved
   char progressPath[2400];
   char checkpointPath[2400];  // Top Gear: the championship after the last race (auto-save)
+  int slot;         // where the championship being played is saved, 1-kSlots; 0: none yet
+  int slotBefore;   // ... the one played before it in this session
+  int slotReplace;  // the one the next new championship takes (--slot without --continue)
+  int slotRaces;    // Top Gear 3000: races run in this championship; -1: not known
   char password2Path[2400];  // Top Gear 2 auto-save: the last country's password
   char settingsPath[2400];  // the options, remembered between sessions
   int recordedWide;
@@ -495,9 +513,12 @@ static const Setting kSettings[] = {
   {"fullscreen", &app.fullscreen}, {"integer_scale", &app.integerScale}, {"rumble", &app.rumble}, {"rumble_strong", &app.rumbleStrong}, {"keep_music", &app.keepMusic}, {"md_music", &app.mdMusic}, {"md_mix", &app.mdMix},
   {"smooth", &app.smooth}, {"full_view", &app.fullView},
   {"tall_road", &app.tallRoad}, {"map_top", &app.mapTop}, {"speed_bottom", &app.speedBottom}, {"wide", &app.wide}, {"side_by_side", &app.sideBySide},
+  // (Named so from the last test version of 1.1.0 on: the first ones could leave both off in
+  // settings.txt, and everyone is to start with their own view and the other's window.)
+  {"net_own_view", &app.netSolo}, {"net_window", &app.netInset},
   {"ghost", &app.ghost}, {"auto_save", &app.autoSave}, {"high_fps", &app.highFps}, {"tv_colour", &app.tvColour},
   {"vsync", &app.vsync}, {"rear_warning", &app.rearWarning}, {"modern_controls", &app.modernControls},
-  {"lap_counter", &app.lapCounter}, {"rival_highlight", &app.rivalHighlight},
+  {"lap_counter", &app.lapCounter}, {"rival_highlight", &app.rivalHighlight}, {"best_times", &app.bestTimes}, {"camera_smoothing", &app.camSmooth},
   {"language", &app.langPt}, {"blur_fill", &app.blurFill},
 };
 
@@ -537,37 +558,65 @@ static void loadSettings(void) {
   SDL_free(text);
 }
 
-// The options as "name value" lines.
-static void settingsText(char* out, size_t size) {
+// In a network race the shared options are the host's and the ghost is off: those two aren't
+// this device's choices, so what they were before is what goes on being saved.
+static bool ownSettings[SDL_arraysize(kSettings)];
+
+static void keepOwnSettings(void) {
+  for(size_t i = 0; i < SDL_arraysize(kSettings); i++) ownSettings[i] = *kSettings[i].value;
+}
+
+static bool settingToSave(size_t i) {
+  bool own = app.net && (netShared(kSettings[i].name) || strcmp(kSettings[i].name, "ghost") == 0);
+  return own ? ownSettings[i] : *kSettings[i].value;
+}
+
+// The options as "name value" lines: to be saved, or as they are now (for the menu).
+static void settingsText(char* out, size_t size, bool save) {
   int n = snprintf(out, size, "aspect %d\nfilter %d\nstick_deadzone %d\n", (int) app.aspect, (int) app.filter, app.stickDead);
   for(size_t i = 0; i < SDL_arraysize(kSettings) && n < (int) size; i++)
-    n += snprintf(out + n, size - n, "%s %d\n", kSettings[i].name, *kSettings[i].value ? 1 : 0);
+    n += snprintf(out + n, size - n, "%s %d\n", kSettings[i].name, (save ? settingToSave(i) : *kSettings[i].value) ? 1 : 0);
 }
 
 static void saveSettings(void) {
-  // A guest in a network race plays with the host's options: they aren't its own to keep.
-  if(!app.settingsPath[0] || app.replaying || (app.net && net_local_player() == 2)) return;
+  if(!app.settingsPath[0] || app.replaying) return;
   FILE* f = fopen(app.settingsPath, "w");
   if(f == NULL) return;
   char text[1024];
-  settingsText(text, sizeof(text));
+  settingsText(text, sizeof(text), true);
   fputs(text, f);
   fclose(f);
 }
 
-// The championship's checkpoint (with auto-save), kept so the next race can be started
+// The championships' checkpoints (with auto-save), kept so the next race can be started
 // again in a later session. Top Gear: the menus' state after the last race's results
 // (championship.bin). Top Gear 2: the season's block after the last race's standings
 // (championship2.bin). Top Gear 3000: the whole machine when the shop opened before the
 // next race (championship3.state; a state from another build of the app doesn't load).
-static const char* checkpointFile(void) {
-  static char path[sizeof(app.checkpointPath) + 8];
-  if(!app.checkpointPath[0]) return NULL;
-  if(app.gameId == TG_GAME_TOPGEAR) return app.checkpointPath;
+//
+// Each game keeps up to kSlots of them, each championship in its own slot: the first one's
+// file has the name above (the only one there was before there were slots), the others' end
+// in -slotN. The launcher (Roms.java) lists them, so it knows the names and sizes too.
+enum { kSlots = 10 };
+
+static const char* checkpointFile(int slot) {
+  static char path[sizeof(app.checkpointPath) + 24];
   size_t n = strlen(app.checkpointPath);
-  if(n < 4) return NULL;
-  snprintf(path, sizeof(path), "%.*s%s", (int) (n - 4), app.checkpointPath,
-           app.gameId == TG_GAME_TOPGEAR2 ? "2.bin" : app.md ? "-md.state" : "3.state");
+  if(n < 4 || slot < 1 || slot > kSlots) return NULL;
+  char number[12] = "";
+  if(slot > 1) snprintf(number, sizeof(number), "-slot%d", slot);
+  snprintf(path, sizeof(path), "%.*s%s%s%s", (int) (n - 4), app.checkpointPath,
+           app.gameId == TG_GAME_TOPGEAR ? "" : app.gameId == TG_GAME_TOPGEAR2 ? "2" : app.md ? "-md" : "3", number,
+           app.gameId == TG_GAME_TOPGEAR || app.gameId == TG_GAME_TOPGEAR2 ? ".bin" : ".state");
+  return path;
+}
+
+// What the launcher shows of a saved machine, which it can't read: its path with .txt after.
+static const char* checkpointInfoFile(int slot) {
+  static char path[sizeof(app.checkpointPath) + 32];
+  const char* file = checkpointFile(slot);
+  if(file == NULL) return NULL;
+  snprintf(path, sizeof(path), "%s.txt", file);
   return path;
 }
 
@@ -575,11 +624,12 @@ static bool checkpointsOn(void) {
   return app.autoSave && !app.net && !app.replaying && (!app.original || app.md);
 }
 
-static bool canContinue(void) {
-  const char* path = checkpointFile();
-  if(app.net || app.replaying || (app.original && !app.md) || path == NULL) return false;
+// Whether the slot holds a championship of this game, and when it was saved.
+static bool slotUsed(int slot, SDL_Time* when) {
+  const char* path = checkpointFile(slot);
   SDL_PathInfo info;
-  if(!SDL_GetPathInfo(path, &info)) return false;
+  if(path == NULL || !SDL_GetPathInfo(path, &info)) return false;
+  if(when) *when = info.modify_time;
   switch(app.gameId) {
     case TG_GAME_TOPGEAR: return info.size == TG_CHECKPOINT_SIZE;
     case TG_GAME_TOPGEAR2: return info.size == TG2_CHECKPOINT_SIZE;
@@ -587,42 +637,113 @@ static bool canContinue(void) {
   }
 }
 
-static void saveCheckpoint(void) {
-  const char* path = checkpointFile();
-  FILE* f = path ? fopen(path, "wb") : NULL;
-  if(f == NULL) return;
-  if(app.gameId == TG_GAME_TOPGEAR3000 || app.md) {
-    int size = tg_game_save_state(app.game, NULL);
-    uint8_t* data = size > 0 ? malloc((size_t) size) : NULL;
-    if(data) {
-      tg_game_save_state(app.game, data);
-      fwrite(data, 1, (size_t) size, f);
-      free(data);
-    }
-  } else {
-    fwrite(tg_port_checkpoint, 1, app.gameId == TG_GAME_TOPGEAR2 ? TG2_CHECKPOINT_SIZE : TG_CHECKPOINT_SIZE, f);
-  }
-  fclose(f);
+// The championship Continue carries on: the one being played, else the last one played in
+// this session, else the last saved. 0: none.
+static int slotToContinue(void) {
+  if(app.net || app.replaying || (app.original && !app.md)) return 0;
+  if(slotUsed(app.slot, NULL)) return app.slot;
+  if(slotUsed(app.slotBefore, NULL)) return app.slotBefore;
+  int best = 0;
+  SDL_Time newest = 0, when = 0;
+  for(int i = 1; i <= kSlots; i++)
+    if(slotUsed(i, &when) && (best == 0 || when > newest)) { best = i; newest = when; }
+  return best;
 }
 
-// Top Gear and Top Gear 2: the checkpoint into tg_port_checkpoint, for the game's power-on.
-static bool loadCheckpoint(void) {
-  if(app.gameId == TG_GAME_TOPGEAR3000 || app.md) return false;
+static bool canContinue(void) { return slotToContinue() != 0; }
+
+// The slot for a championship that has none yet: the one chosen in the launcher to be
+// replaced, a free one, or, with all of them taken, that of the championship played before
+// this one in this session (there is nobody to ask in the middle of a game). 0: none.
+static int slotForNew(void) {
+  int chosen = app.slotReplace;
+  app.slotReplace = 0;
+  if(chosen) return chosen;
+  for(int i = 1; i <= kSlots; i++)
+    if(!slotUsed(i, NULL)) return i;
+  return app.slotBefore;
+}
+
+// Something about the saved championships the player should know (GameActivity.slotNotice):
+// 0: all the slots are taken, so this one isn't being saved; 1: the chosen one didn't open.
+static void slotNotice(int what) {
+#ifdef __ANDROID__
+  androidCall("slotNotice", NULL, NULL, what, 0);
+#else
+  SDL_Log("%s", what == 0 ? "All the saved championships' slots are taken: this one isn't kept" : "The saved championship didn't load");
+#endif
+}
+
+static void removeCheckpoint(int slot) {
+  SDL_RemovePath(checkpointFile(slot));
+  SDL_RemovePath(checkpointInfoFile(slot));
+}
+
+// Written beside the old one and then put in its place: an app closed halfway loses nothing.
+static bool writeWhole(const char* path, const void* data, size_t size) {
+  char part[sizeof(app.checkpointPath) + 40];
+  snprintf(part, sizeof(part), "%s.part", path);
+  FILE* f = fopen(part, "wb");
+  if(f == NULL) return false;
+  bool ok = fwrite(data, 1, size, f) == size;
+  ok = fclose(f) == 0 && ok;
+  if(ok) ok = SDL_RenamePath(part, path);
+  if(!ok) SDL_RemovePath(part);
+  return ok;
+}
+
+static void saveCheckpoint(void) {
+  if(app.slot == 0) {
+    app.slot = slotForNew();
+    app.slotRaces = 0;
+    if(app.slot == 0) { slotNotice(0); return; }
+    removeCheckpoint(app.slot);
+  }
+  const char* path = checkpointFile(app.slot);
+  if(path == NULL) return;
+  if(app.gameId != TG_GAME_TOPGEAR3000 && !app.md) {
+    writeWhole(path, tg_port_checkpoint, app.gameId == TG_GAME_TOPGEAR2 ? TG2_CHECKPOINT_SIZE : TG_CHECKPOINT_SIZE);
+    return;
+  }
+  // (The shop opens more than once between two races.)
+  if(tg_port_raced && app.slotRaces >= 0) app.slotRaces++;
+  tg_port_raced = false;
+  int size = tg_game_save_state(app.game, NULL);
+  uint8_t* data = size > 0 ? malloc((size_t) size) : NULL;
+  if(data == NULL) return;
+  tg_game_save_state(app.game, data);
+  bool ok = writeWhole(path, data, (size_t) size);
+  free(data);
+  char info[40] = "";
+  if(app.md) snprintf(info, sizeof(info), "course %d\n", tg_game_md_course(app.game));
+  else if(app.slotRaces >= 0) snprintf(info, sizeof(info), "races %d\n", app.slotRaces);
+  if(ok && info[0]) writeWhole(checkpointInfoFile(app.slot), info, strlen(info));
+}
+
+// Top Gear and Top Gear 2: the slot's checkpoint into tg_port_checkpoint, for the game's power-on.
+static bool loadCheckpoint(int slot) {
+  if(app.gameId == TG_GAME_TOPGEAR3000 || app.md || !slotUsed(slot, NULL)) return false;
   size_t size = 0, want = app.gameId == TG_GAME_TOPGEAR2 ? TG2_CHECKPOINT_SIZE : TG_CHECKPOINT_SIZE;
-  uint8_t* data = canContinue() ? SDL_LoadFile(checkpointFile(), &size) : NULL;
+  uint8_t* data = SDL_LoadFile(checkpointFile(slot), &size);
   bool ok = data && size == want;
   if(ok) memcpy(tg_port_checkpoint, data, want);
   SDL_free(data);
   return ok;
 }
 
-// Top Gear 3000: the saved machine in place of the one just reset.
-static bool loadCheckpointState(void) {
+// Top Gear 3000 and the Mega Drive game: the saved machine in place of the one just reset.
+static bool loadCheckpointState(int slot) {
   size_t size = 0;
-  uint8_t* data = canContinue() ? SDL_LoadFile(checkpointFile(), &size) : NULL;
+  uint8_t* data = slotUsed(slot, NULL) ? SDL_LoadFile(checkpointFile(slot), &size) : NULL;
   bool ok = data && size > 0 && tg_game_load_state(app.game, data, (int) size);
   SDL_free(data);
-  return ok;
+  if(!ok) return false;
+  app.slotRaces = -1;  // not known, from before they were counted
+  char* text = SDL_LoadFile(checkpointInfoFile(slot), NULL);
+  if(text) sscanf(text, "races %d", &app.slotRaces);
+  SDL_free(text);
+  tg_port_raced = false;
+  return true;
 }
 
 static void saveProgress(void) {
@@ -675,10 +796,12 @@ static bool wideDisplay(void) {
   return hi > lo * 1.45f;
 }
 
-// The main screen refreshes at 90 Hz or more (in-between pictures pay off there).
+// The main screen refreshes at 120 Hz or more (119.88 counts): in-between pictures are on
+// by default only there. A 90 Hz phone may be too slow for them (the Android launcher,
+// Prefs.java, uses the same limit).
 static bool fastDisplay(void) {
   const SDL_DisplayMode* m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
-  return m && m->refresh_rate >= 89.0f;
+  return m && m->refresh_rate >= 119.0f;
 }
 
 static void updateTitle(void) {
@@ -703,25 +826,17 @@ static const TgRom* cheevosRom;
 static int wantedMargin(void);
 
 
-// Rear warning (Top Gear, an enhancement): the game has no mirror, so a car closing in from
-// behind shows as an arrow in a bottom corner of its player's view, on the side it comes up
-// on, stronger as it gets nearer. From the car list ($0200, 18-byte records sorted by track
-// position): the nearest car behind, within kRearRange track units, that is gaining. Gaining
-// is measured, not guessed from speeds: each car's distance behind is followed by its id
-// (record byte 0, bits 0-4) from one race update to the next, so a car just overtaken, which
-// falls back, shows nothing.
-enum { kRearRange = 1500 };
-// tg_port_race_frame's bits, as in third_party/lakesnes/ppu.h (whose snes.h clashes here)
-enum { kFullView = 2, kSideBySide = 4, kPitTop = 8, kPitBottom = 16 };
-static float rearLevel[2];
-static int rearSide[2];  // -1 left, 1 right, 0 right behind
+// The rear warning (rear_warning.h): the cars, from each game's own lists.
+// tg_game_race_view's bits, as in third_party/lakesnes/ppu.h (whose snes.h clashes here)
+enum { kFullView = 2, kSideBySide = 4, kPitTop = 8, kPitBottom = 16, kSoloBottom = 128 };
+// Whose view fills the screen (kFullView): player 2's in a network race that shows only that.
+static int fullPlayer(uint8_t f) { return f & kSoloBottom ? 1 : 0; }
+static RearWatch rear[2] = {{.nearest = -1}, {.nearest = -1}};
 static bool rearTwo;  // Top Gear 2: a two-player race (the views stacked)
 
-// The cars for the rear warning, in Top Gear's track units (Top Gear 2's are scaled to
-// match, by how far a car goes in a frame): each car's id, distance round the lap and
-// sideways position, the lap's length, and each player's car (-1: not racing now).
-typedef struct { int n, len, me[2]; int id[32], pos[32], side[32]; } RearCars;
-
+// The cars in Top Gear's track units: the other games' are scaled to match, by how far a car
+// goes in a frame. Top Gear's own are its car list ($0200, 18-byte records sorted by track
+// position).
 static bool rearCars(RearCars* c) {
   if(app.md) {
     // Top Gear 2 (Mega Drive), from its RAM ($FF0000): the opponents at $053C, 12 bytes each,
@@ -839,52 +954,34 @@ static bool rearCars(RearCars* c) {
 
 static void rearWarnings(void) {
   static uint32_t lastCount;
-  static int lastDist[2][32];   // each car's distance behind at the last update, -1: none
-  static float gain[2][32];     // how fast it has been closing, track units per update
+  static Uint64 lastMs;
   uint32_t count = app.md ? tg_game_md_race_updates(app.game) : app.gameId == TG_GAME_TOPGEAR2 ? tg2_drive_updates :
                    app.gameId == TG_GAME_TOPGEAR3000 ? tg3_drive_updates : tg_port_race_irqs;
+  Uint64 now = SDL_GetTicks();
+  float ms = (float) SDL_min(now - lastMs, 100);
+  lastMs = now;
   // Top Gear 3000 moves its cars every other frame, and a high frame rate shows several
   // frames per move: only a while with no move at all means the race has stopped. Frames
   // in between keep what the last move worked out.
   static int still;
-  if(count == lastCount && ++still < 16) return;
   if(count != lastCount) still = 0;
-  bool inRace = count != lastCount;
-  lastCount = count;
-  RearCars cars;
-  bool have = app.rearWarning && (!app.original || app.md) && inRace && rearCars(&cars);
-  for(int p = 0; p < 2; p++) {
-    float want = 0;
-    bool mine = app.net ? p + 1 == net_local_player() : true;
-    if(have && mine && cars.me[p] >= 0) {
-      int me = cars.me[p];
-      int pos = cars.pos[me], side = cars.side[me], len = cars.len;
-      int best = kRearRange, bestSide = 0;
-      for(int k = 0; k < cars.n; k++) {
-        if(k == me) continue;
-        int id = cars.id[k] & 0x1F;
-        int d = ((pos - cars.pos[k]) % len + len) % len;
-        if(d <= 0 || d > len / 2) { lastDist[p][id] = -1; gain[p][id] = 0; continue; }
-        if(lastDist[p][id] < 0) lastDist[p][id] = d;
-        else if(d != lastDist[p][id]) {  // a race update moved it (or the player)
-          int step = lastDist[p][id] - d;
-          // Averaged over many updates: a car only a little faster (a rival closing by one or
-          // two units an update, which is how they usually catch up) still counts.
-          if(step > -400 && step < 400) gain[p][id] += ((float) step - gain[p][id]) * 0.15f;
-          lastDist[p][id] = d;
-        }
-        if(d < best && gain[p][id] > 1.0f) { best = d; bestSide = cars.side[k] - side; }
-      }
-      if(best < kRearRange) {
-        want = 1.0f - (float) best / kRearRange;
-        rearSide[p] = bestSide > 1500 ? 1 : bestSide < -1500 ? -1 : 0;
-      }
-    } else {
-      for(int id = 0; id < 32; id++) { lastDist[p][id] = -1; gain[p][id] = 0; }
+  else if(still < 16) still++;
+  if(count != lastCount || still >= 16) {
+    RearCars cars;
+    bool have = app.rearWarning && (!app.original || app.md) && count != lastCount && rearCars(&cars);
+    for(int p = 0; p < 2; p++) {
+      bool mine = app.net ? p + 1 == net_local_player() : true;
+      rear_update(&rear[p], have && mine ? &cars : NULL, p);
     }
-    rearLevel[p] += (want - rearLevel[p]) * (want > rearLevel[p] ? 0.3f : 0.1f);
-    if(rearLevel[p] < 0.01f) rearLevel[p] = 0;
   }
+  lastCount = count;
+  for(int p = 0; p < 2; p++) rear_ease(&rear[p], ms);
+  // For checking it (a developer's aid): with TG_REAR_LOG set, what each player is shown.
+  static int log = -1;
+  if(log < 0) log = SDL_getenv("TG_REAR_LOG") != NULL;
+  if(log)
+    for(int p = 0; p < 2; p++)
+      if(rear[p].level > 0) SDL_Log("rear %u p%d dist %d level %.3f size %.2f side %d close %d alpha %.2f", app.frame, p + 1, rear[p].nearest, rear[p].level, rear_size(&rear[p]), rear[p].side, rear[p].close, rear_alpha(&rear[p]));
 }
 
 // An upward arrow with a dark rim, centred on (x, y), s high.
@@ -897,11 +994,15 @@ static void drawRearArrow(float x, float y, float s, float a) {
     {{x, y - s / 2}, {x - s * 0.6f, y + s / 2}, {x + s * 0.6f, y + s / 2}}};
   for(int t = 0; t < 2; t++)
     for(int i = 0; i < 3; i++) v[t * 3 + i] = (SDL_Vertex) {{pts[t][i][0], pts[t][i][1]}, t ? fill : rim, {0, 0}};
+  // Without it the arrow is always solid: the scanlines drawn before leave blending off.
+  SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND);
   SDL_RenderGeometry(app.renderer, NULL, v, 6, NULL, 0);
+  SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_NONE);
 }
 
 // For checking the overlays (a developer's aid): with TG_SHOT_DIR set, every TG_SHOT_EVERY
-// shown frames (default 60) the screen as drawn goes to TG_SHOT_DIR/shotNNNNNN.bmp.
+// shown frames (default 60) the screen as drawn goes to TG_SHOT_DIR/shotNNNNNN.bmp (from the
+// TG_SHOT_FROMth on).
 static void devShot(void) {
   static const char* dir;
   static int every = -1, n;
@@ -910,7 +1011,9 @@ static void devShot(void) {
     every = SDL_getenv("TG_SHOT_EVERY") ? SDL_atoi(SDL_getenv("TG_SHOT_EVERY")) : 60;
     if(every <= 0) every = 60;
   }
-  if(dir == NULL || ++n % every) return;
+  static int from = -1;
+  if(from < 0) from = SDL_getenv("TG_SHOT_FROM") ? SDL_atoi(SDL_getenv("TG_SHOT_FROM")) : 0;  // ... from the nth on
+  if(dir == NULL || ++n % every || n < from) return;
   SDL_Surface* shot = SDL_RenderReadPixels(app.renderer, NULL);
   if(shot == NULL) return;
   char path[1024];
@@ -919,30 +1022,51 @@ static void devShot(void) {
   SDL_DestroySurface(shot);
 }
 
+// Player p's arrow or arrows in its view: s high at their usual size, centred on y and on left
+// and right, kept inside the view as they grow.
+static void drawRearArrows(const SDL_FRect* view, int p, float left, float right, float y, float s) {
+  float a = rear_alpha(&rear[p]);
+  s *= rear_size(&rear[p]);
+  float half = s * 0.8f, low = view->y + view->h - s * 0.65f;
+  left = SDL_max(left, view->x + half);
+  right = SDL_min(right, view->x + view->w - half);
+  if(y > low) y = low;
+  if(rear[p].side <= 0) drawRearArrow(left, y, s, a);
+  if(rear[p].side >= 0) drawRearArrow(right, y, s, a);
+}
+
 static void drawRearWarnings(const SDL_FRect* dst) {
-  uint8_t f = tg_port_race_frame;
+  uint8_t f = tg_game_race_view(app.game);
+  // The on-screen d-pad and buttons fill the bottom corners: with them shown, one player's
+  // arrows go between them, beside the car and a little above it.
 #ifdef SDL_PLATFORM_IOS
-  // The on-screen d-pad and buttons fill the bottom corners: one player's arrows go higher,
-  // clear of them (between the L / R buttons and the d-pad / face buttons).
   bool touchUp = tg_ios_touch_shown();
+#elif defined(__ANDROID__)
+  bool touchUp = SDL_GetAtomicInt(&touchShown) != 0;
 #else
-  bool touchUp = false;
+  static int touchTest = -1;  // for checking it: TG_TOUCH_SHOWN=1
+  if(touchTest < 0) touchTest = SDL_getenv("TG_TOUCH_SHOWN") != NULL;
+  bool touchUp = touchTest;
 #endif
+  const float touchLeft = 0.31f, touchRight = 0.69f, touchY = 0.62f;
+  // A network race that shows only this player's view: as a race for one.
+  bool halves = rearTwo && !(f & kFullView);
   if(app.gameId == TG_GAME_TOPGEAR3000) {
-    // Beside the player's car, clear of the speed (bottom left) and the energy (right).
+    // Its road is wider than the other games', so the arrows stand further out, just above the
+    // speed (bottom left) and the weapon and energy (right).
     for(int p = 0; p < 2; p++) {
-      if(rearLevel[p] <= 0) continue;
+      if(rear[p].level <= 0) continue;
       SDL_FRect view = *dst;
-      if(rearTwo) {
+      if(halves) {
         view.h /= 2;
         view.y += p * view.h;
-      } else if(p) continue;
-      float s = view.h * (rearTwo ? 0.12f : 0.07f);
-      float y = view.y + view.h * (rearTwo ? 0.78f : 0.82f);
-      float left = view.x + view.w * 0.29f, right = view.x + view.w * 0.71f;
-      float a = SDL_min(1.0f, 0.25f + rearLevel[p]);
-      if(rearSide[p] <= 0) drawRearArrow(left, y, s, a);
-      if(rearSide[p] >= 0) drawRearArrow(right, y, s, a);
+      } else if(p != (rearTwo ? fullPlayer(f) : 0)) continue;
+      float s = view.h * (halves ? 0.10f : 0.07f);
+      bool up = touchUp && !halves;
+      float y = view.y + view.h * (halves ? 0.73f : up ? touchY : 0.78f);
+      float left = view.x + view.w * (up ? touchLeft : halves ? 0.19f : 0.16f);
+      float right = view.x + view.w * (up ? touchRight : halves ? 0.81f : 0.84f);
+      drawRearArrows(&view, p, left, right, y, s);
     }
     return;
   }
@@ -950,26 +1074,25 @@ static void drawRearWarnings(const SDL_FRect* dst) {
     // Beside the player's car at the bottom of its view: one player has the whole screen
     // (the dashboard is up top), two have a half each with the dashboard down both sides.
     for(int p = 0; p < 2; p++) {
-      if(rearLevel[p] <= 0) continue;
+      if(rear[p].level <= 0) continue;
       SDL_FRect view = *dst;
-      if(rearTwo) {
+      if(halves) {
         view.h /= 2;
         view.y += p * view.h;
-      } else if(p) continue;
-      float s = view.h * (rearTwo ? 0.13f : 0.07f);
-      float y = view.y + view.h * (rearTwo ? 0.72f : touchUp ? 0.38f : 0.83f);
-      float left = view.x + view.w * (rearTwo ? 0.31f : 0.12f), right = view.x + view.w * (rearTwo ? 0.69f : 0.88f);
-      float a = SDL_min(1.0f, 0.25f + rearLevel[p]);
-      if(rearSide[p] <= 0) drawRearArrow(left, y, s, a);
-      if(rearSide[p] >= 0) drawRearArrow(right, y, s, a);
+      } else if(p != (rearTwo ? fullPlayer(f) : 0)) continue;
+      float s = view.h * (halves ? 0.105f : 0.07f);
+      float y = view.y + view.h * (halves ? 0.72f : touchUp ? touchY : 0.83f);
+      float left = view.x + view.w * (halves ? 0.31f : touchUp ? touchLeft : 0.12f);
+      float right = view.x + view.w * (halves ? 0.69f : touchUp ? touchRight : 0.88f);
+      drawRearArrows(&view, p, left, right, y, s);
     }
     return;
   }
   for(int p = 0; p < 2; p++) {
-    if(rearLevel[p] <= 0) continue;
+    if(rear[p].level <= 0) continue;
     SDL_FRect view = *dst;  // this player's view on screen
     if(f & kFullView) {
-      if(p) continue;
+      if(p != fullPlayer(f)) continue;
     } else if(f & kSideBySide) {
       view.w /= 2;
       view.x += p * view.w;
@@ -981,13 +1104,12 @@ static void drawRearWarnings(const SDL_FRect* dst) {
     // In the bottom corners, on the grass above the HUD there (the map, the fuel gauge and
     // the position), clear of the road and the car. A view that shares the screen has the
     // fuel gauge up the right edge: the arrow goes just inside it.
-    bool tall = f & (kFullView | kSideBySide);
-    float s = view.h * (tall ? 0.07f : 0.12f);
-    float y = view.y + view.h * (tall ? (touchUp && (f & kFullView) ? 0.38f : 0.60f) : 0.55f);
-    float left = view.x + view.w * (tall ? 0.06f : 0.07f), right = view.x + view.w * (tall ? 0.94f : 0.86f);
-    float a = SDL_min(1.0f, 0.25f + rearLevel[p]);
-    if(rearSide[p] <= 0) drawRearArrow(left, y, s, a);
-    if(rearSide[p] >= 0) drawRearArrow(right, y, s, a);
+    bool tall = f & (kFullView | kSideBySide), up = touchUp && (f & kFullView);
+    float s = view.h * (tall ? 0.07f : 0.10f);
+    float y = view.y + view.h * (up ? touchY : tall ? 0.60f : 0.53f);
+    float left = view.x + view.w * (up ? touchLeft : tall ? 0.06f : 0.07f);
+    float right = view.x + view.w * (up ? touchRight : !tall ? 0.86f : f & kSideBySide ? 0.88f : 0.94f);
+    drawRearArrows(&view, p, left, right, y, s);
   }
 }
 
@@ -1000,14 +1122,14 @@ static void drawLapCounters(const SDL_FRect* dst, int srcW) {
   if(w[0x1FF6]) return;  // the attract demo
   int laps = w[0x1E56];
   bool twoPlayers = w[0x1F04] != 0;
-  uint8_t f = tg_port_race_frame;
+  uint8_t f = tg_game_race_view(app.game);
   float sx = dst->w / srcW, sy = dst->h / SNES_H;  // one game pixel on screen
   for(int p = 0; p < 2; p++) {
     bool mine = app.net ? p + 1 == net_local_player() : p == 0 || twoPlayers;
     if(!mine || (w[0x1EF5 + p] & 0x04)) continue;  // not this device's player, or finished
     SDL_FRect view = *dst;
     if(f & kFullView) {
-      if(p) continue;
+      if(p != fullPlayer(f)) continue;
     } else if(f & kSideBySide) {
       view.w /= 2;
       view.x += p * view.w;
@@ -1043,7 +1165,7 @@ static void drawRivalPit(const SDL_FRect* dst, int srcW) {
   if(w[0x1F04] || w[0x1FF6] || w[0x1FF7] || !(w[0x1E89] & 0x80)) return;  // $1E88 < 0: pit stop
   if(w[0x1EF5] & 0x04) return;  // the player has finished
   if((SDL_GetTicks() / 250) % 3 == 2) return;  // blinking
-  uint8_t f = tg_port_race_frame;
+  uint8_t f = tg_game_race_view(app.game);
   if(f & kPitTop) return;  // the player is in the pits too
   SDL_FRect view = *dst;
   if(!(f & (kFullView | kSideBySide))) view.h /= 2;
@@ -1201,6 +1323,23 @@ static void drawBlurFill(SDL_Texture* tex, const SDL_FRect* src, double picW, do
   SDL_SetTextureColorMod(app.blurSmall, 255, 255, 255);
 }
 
+// The other player's view in a small window at the top, in the sky: like a mirror.
+static void drawInset(const SDL_FRect* dst, int srcW) {
+  if(!app.insetShown || app.insetTexture == NULL) return;
+  float sx = dst->w / srcW, sy = dst->h / SNES_H;
+  float x, y, w, h;
+  tg_game_inset_rect(app.game, &x, &y, &w, &h);
+  float edge = SDL_max(1.0f, SDL_roundf(sy));
+  SDL_FRect r = {SDL_roundf(dst->x + x * sx), SDL_roundf(dst->y + y * sy), SDL_roundf(w * sx), SDL_roundf(h * sy)};
+  SDL_FRect light = {r.x - edge, r.y - edge, r.w + 2 * edge, r.h + 2 * edge};
+  SDL_FRect dark = {light.x - edge, light.y - edge, light.w + 2 * edge, light.h + 2 * edge};
+  SDL_SetRenderDrawColor(app.renderer, 24, 24, 40, 255);
+  SDL_RenderFillRect(app.renderer, &dark);
+  SDL_SetRenderDrawColor(app.renderer, 232, 232, 240, 255);
+  SDL_RenderFillRect(app.renderer, &light);
+  SDL_RenderTexture(app.renderer, app.insetTexture, NULL, &r);
+}
+
 static void present(void) {
   int outW, outH;
   SDL_GetCurrentRenderOutputSize(app.renderer, &outW, &outH);
@@ -1256,6 +1395,7 @@ static void present(void) {
   } else {
     SDL_RenderTexture(app.renderer, tex, &src, &dst);
   }
+  drawInset(&dst, srcW);
   if(app.filter == FILTER_SCANLINES && dst.h >= picLines * 2) {
     // Darken the lower part of every line, as the gaps between a CRT's scanlines.
     // A line is rarely a whole number of pixels: each pixel row darkens by how much of it the
@@ -1325,6 +1465,52 @@ static void startRecording(void) {
   }
 }
 
+// A network race on Android, for finding what went wrong on a device: its buttons from power-on
+// (both players', as they were used), into dir: a folder adb can read on every device
+// (Android/media/<app>/recordings, which GameActivity passes as --net-record). Only the last
+// kNetRecordKeep races stay, each up to kNetRecordMost bytes; written out every two seconds,
+// as Android closes apps without warning. Replay on a computer with TG_NET_PLAYER (the
+// device's player, in the file) and --replay.
+enum { kNetRecordKeep = 5, kNetRecordMost = 4 << 20 };
+
+// The options, as comments of the recording (the replay sets them by hand).
+static void recordSettings(const char* when) {
+  if(app.record == NULL) return;
+  fprintf(app.record, "# %s:", when);
+  for(size_t i = 0; i < SDL_arraysize(kSettings); i++) fprintf(app.record, " %s %d", kSettings[i].name, *kSettings[i].value ? 1 : 0);
+  fprintf(app.record, "\n");
+}
+
+static int compareNames(const void* a, const void* b) { return strcmp(*(char* const*) a, *(char* const*) b); }
+
+static void startNetRecording(const char* dir) {
+  if(!SDL_CreateDirectory(dir)) return;
+  int count = 0;
+  char** old = SDL_GlobDirectory(dir, "net-*.txt", 0, &count);
+  if(old) {
+    qsort(old, (size_t) count, sizeof(char*), compareNames);   // by date: the oldest first
+    for(int i = 0; i + kNetRecordKeep - 1 < count; i++) {
+      char path[2300];
+      snprintf(path, sizeof(path), "%s/%s", dir, old[i]);
+      SDL_RemovePath(path);
+    }
+    SDL_free(old);
+  }
+  SDL_Time now;
+  SDL_DateTime t;
+  SDL_GetCurrentTime(&now);
+  SDL_TimeToDateTime(now, &t, true);
+  char path[2300];
+  snprintf(path, sizeof(path), "%s/net-%04d%02d%02d-%02d%02d%02d.txt", dir, t.year, t.month, t.day, t.hour, t.minute, t.second);
+  app.record = fopen(path, "w");
+  if(app.record == NULL) return;
+  fprintf(app.record, "# TP4Droid network race, buttons from power-on. Replay: TG_NET_PLAYER=%d topgear --replay <this file>\n", net_local_player());
+  fprintf(app.record, "# this device: player %d; view: %s%s\n", net_local_player(), app.netSolo ? "own" : "both",
+          app.netSolo && app.netInset ? " with the other's window" : "");
+  fprintf(app.record, "# ROM SHA-256 %s\n", TG_ROM_SHA256);
+  recordSettings("options at the start");
+}
+
 static void stopRecording(void) {
   if(app.record) {
     uint8_t d[32];
@@ -1348,20 +1534,26 @@ static void stopRecording(void) {
 // steady rumble for as long as its nitro burns ($1E6C/$1E6E bit 15 stays set while it does),
 // and a light one while its tyres skid (Top Gear: the tyre smoke word $1E66/$1E68, outside
 // the revs on the start line). Pad 1 drives the first car, pad 2 the second. Top Gear 2 and
-// 3000 count knocks and nitro bursts in their C ports; a burst there lasts about as long as
-// Top Gear's (kNitroFrames). Playing by touch on Android (no pad 1), the device vibrates
+// 3000 count knocks, nitro bursts and skidding updates in their C ports; a burst there lasts
+// about as long as Top Gear's (kNitroFrames), and a skid lasts until no update has counted for
+// longer than the three frames the original takes over one (kSkidFrames). Playing by touch on Android (no pad 1), the device vibrates
 // for player 1.
-enum { kNitroFrames = 150 };
+enum { kNitroFrames = 150, kSkidFrames = 4 };
 
 // pad: which controller (0 or 1); the first one's car is also the device's (touch).
 static void rumbleOne(int p, bool bumpStart, bool nitroOn, bool skidOn) {
   float k = app.rumbleStrong ? 1.0f : 0.5f;
   SDL_Gamepad* pad = app.pads[p];
+  // A knock is felt to its end: the nitro's and the tyres' rumble would cut it short.
+  static Uint64 knockEnd[2];
+  Uint64 t = SDL_GetTicks();
   if(bumpStart) {
+    knockEnd[p] = t + (pad ? (app.rumbleStrong ? 260 : 160) : (app.rumbleStrong ? 220 : 120));
     if(pad) SDL_RumbleGamepad(pad, (Uint16) (0xC000 * k), (Uint16) (0xFFFF * k), app.rumbleStrong ? 260 : 160);
 #ifdef __ANDROID__
     else if(p == 0) androidVibrate(app.rumbleStrong ? 220 : 120, app.rumbleStrong ? 1.0f : 0.55f);
 #endif
+  } else if(t < knockEnd[p]) {
   } else if(nitroOn) {
     // Topped up every frame, so it stops within a few frames of the nitro running out.
     if(pad) SDL_RumbleGamepad(pad, (Uint16) (0x5000 * k), (Uint16) (0xA000 * k), 80);
@@ -1373,8 +1565,9 @@ static void rumbleOne(int p, bool bumpStart, bool nitroOn, bool skidOn) {
     }
 #endif
   } else if(skidOn) {
-    // The low motor only, gently: a rumble of the road rather than a knock.
-    if(pad) SDL_RumbleGamepad(pad, (Uint16) (0x3800 * k), (Uint16) (0x1000 * k), 80);
+    // Gently: a rumble of the road rather than a knock. Both motors alike: a handheld with one
+    // vibrator plays the second one's strength alone.
+    if(pad) SDL_RumbleGamepad(pad, (Uint16) (0x3800 * k), (Uint16) (0x3800 * k), 80);
 #ifdef __ANDROID__
     else if(p == 0) {
       // A phone's vibrator can't rumble softly for long without buzzing: short light taps.
@@ -1389,12 +1582,12 @@ static void rumbleOne(int p, bool bumpStart, bool nitroOn, bool skidOn) {
 static void rumble(void) {
   static uint32_t lastIrqs;
   static uint8_t lastBump[2];
-  static int nitroLeft[2];
+  static int nitroLeft[2], skidLeft[2];
   bool inRace = tg_port_race_irqs != lastIrqs;
   lastIrqs = tg_port_race_irqs;
   const uint8_t* ram = tg_game_wram(app.game);
   bool tg2 = app.gameId != TG_GAME_TOPGEAR;  // and 3000
-  static uint32_t lastBumps[2], lastNitros[2], lastKnocks[2];
+  static uint32_t lastBumps[2], lastNitros[2], lastSkids[2], lastKnocks[2];
   // The Mega Drive game (its own code runs the race for two): read from its memory, md_rumble.h.
   static uint32_t lastMdRace;
   uint32_t mdCount = app.md ? tg_game_md_race_updates(app.game) : 0;
@@ -1404,20 +1597,26 @@ static void rumble(void) {
     uint8_t bump;
     bool nitro, demo, skid = false;
     if(app.md) {
-      uint8_t hit = 0, burst = 0;
-      md_race_rumble(tg_game_md_ram(app.game), mdRace, p, &hit, &burst);
+      uint8_t hit = 0, burst = 0, sliding = 0;
+      md_race_rumble(tg_game_md_ram(app.game), mdRace, p, &hit, &burst, &sliding);
       bump = hit;
       nitro = burst;
+      skid = sliding;
       demo = false;  // md_race_rumble leaves the demo out
     } else if(tg2) {
-      // The C ports count each player's knocks and nitro bursts; Top Gear 2's $FF1A: the demo.
+      // The C ports count each player's knocks, nitro bursts and skids. Top Gear 2's $FF1A: the
+      // demo; Top Gear 3000's $03DC: who drives each car (bits 4 and 5, none in the demo).
       bump = tg2_rumble_bump[p] != lastBumps[p];
       if(tg2_rumble_nitro[p] != lastNitros[p]) nitroLeft[p] = kNitroFrames;
       lastBumps[p] = tg2_rumble_bump[p];
       lastNitros[p] = tg2_rumble_nitro[p];
       if(nitroLeft[p] > 0) nitroLeft[p]--;
       nitro = nitroLeft[p] > 0;
-      demo = app.gameId == TG_GAME_TOPGEAR2 && (ram[0xFF1A] | ram[0xFF1B]) != 0;
+      if(tg2_rumble_skid[p] != lastSkids[p]) skidLeft[p] = kSkidFrames;
+      else if(skidLeft[p] > 0) skidLeft[p]--;
+      lastSkids[p] = tg2_rumble_skid[p];
+      skid = skidLeft[p] > 0;
+      demo = app.gameId == TG_GAME_TOPGEAR2 ? (ram[0xFF1A] | ram[0xFF1B]) != 0 : !(ram[0x03DC] & (0x10 << p));
     } else {
       bump = inRace && tg_rumble_bump[p] != lastKnocks[p];
       lastKnocks[p] = tg_rumble_bump[p];
@@ -1474,7 +1673,26 @@ static void tvColours(uint32_t* p, size_t n) {
   }
 }
 
+// The other player's view (netInset), for drawInset.
+static void uploadInset(void) {
+  const uint32_t* inset = tg_game_inset_pixels(app.game);
+  app.insetShown = inset != NULL;
+  if(inset == NULL) return;
+  static uint32_t tv[TG_INSET_W * TG_INSET_H];
+  if(app.tvColour) {
+    memcpy(tv, inset, sizeof(tv));
+    tvColours(tv, SDL_arraysize(tv));
+    inset = tv;
+  }
+  if(app.insetTexture == NULL) {
+    app.insetTexture = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, TG_INSET_W, TG_INSET_H);
+    if(app.insetTexture) SDL_SetTextureScaleMode(app.insetTexture, SDL_SCALEMODE_LINEAR);
+  }
+  if(app.insetTexture) SDL_UpdateTexture(app.insetTexture, NULL, inset, TG_INSET_W * 4);
+}
+
 static void uploadPicture(void) {
+  uploadInset();
   if(app.tvColour) {
     // Converted in ordinary memory: reading back from a locked texture can be very slow, as
     // the driver may hand out memory that's only quick to write.
@@ -1584,6 +1802,7 @@ static struct {
   uint32_t input[CR_FRAMES][2];
   int margin[CR_FRAMES];
   bool smooth[CR_FRAMES];
+  bool highFps[CR_FRAMES];
 } cr;
 
 // Before a frame runs (after a reset or a checkpoint has been loaded), with its buttons.
@@ -1616,6 +1835,7 @@ static void crashReportFrame(const uint32_t input[3], int margin, bool restarted
   cr.input[f % CR_FRAMES][1] = input[2];
   cr.margin[f % CR_FRAMES] = margin;
   cr.smooth[f % CR_FRAMES] = app.smooth && app.smoothOk;
+  cr.highFps[f % CR_FRAMES] = app.highFps && app.highFpsOk;
 }
 
 static bool writeFile(const char* path, const void* data, size_t size) {
@@ -1669,11 +1889,12 @@ static void crashReportSave(void) {
             app.fullView ? "on" : "off", app.tallRoad ? "on" : "off", app.mapTop ? "on" : "off", app.speedBottom ? "on" : "off",
             app.ghost ? "on" : "off", app.sideBySide ? "on" : "off");
     uint32_t last[2] = {~0u, ~0u};
-    int lastMargin = -1, lastSmooth = -1;
+    int lastMargin = -1, lastSmooth = -1, lastHighFps = -1;
     for(uint32_t k = base; k < app.frame; k++) {
       uint32_t i = k % CR_FRAMES;
       if(cr.margin[i] != lastMargin) { fprintf(f, "%u wide %d\n", k - base, cr.margin[i]); lastMargin = cr.margin[i]; }
       if((int) cr.smooth[i] != lastSmooth) { fprintf(f, "%u smooth %s\n", k - base, cr.smooth[i] ? "on" : "off"); lastSmooth = cr.smooth[i]; }
+      if((int) cr.highFps[i] != lastHighFps) { fprintf(f, "%u highfps %s\n", k - base, cr.highFps[i] ? "on" : "off"); lastHighFps = cr.highFps[i]; }
       for(int p = 0; p < 2; p++) {
         if(cr.input[i][p] == last[p]) continue;
         char names[96];
@@ -1697,6 +1918,23 @@ static bool runFrame(int samples) {
   uint32_t iosTouch = tg_ios_touch_buttons();
   input[1] |= iosTouch;
 #endif
+  {
+    // For checking the app without a player (a developer's aid): TG_PLAY_INPUT, a recording
+    // the buttons come from, as if played now (--replay plays it as a recording: no saves).
+    static TgInputScript play;
+    static int playing = -1;
+    if(playing < 0) {
+      char error[256];
+      const char* path = SDL_getenv("TG_PLAY_INPUT");
+      playing = path != NULL && tg_input_script_load(path, &play, error, sizeof(error));
+      if(playing) tg_port_quick_title = false;  // as the recording was made
+    }
+    if(playing && !app.net && !app.replaying) {
+      tg_input_script_advance(&play, app.frame);
+      input[1] |= play.state[1];
+      input[2] |= play.state[2];
+    }
+  }
   // Keys or the touch controls on a button the analog controls press too: all the way.
   for(int p = 1; p <= 2; p++) {
     uint32_t digital = app.keys[p];
@@ -1715,9 +1953,19 @@ static bool runFrame(int samples) {
   bool reset = app.resetRequested;
   app.resetRequested = false;
   bool resumeState = false;
+  int resumeSlot = 0;
   if(reset) {
-    tg_port_resume = app.continueRequested && loadCheckpoint();
-    resumeState = app.continueRequested && (app.gameId == TG_GAME_TOPGEAR3000 || app.md);
+    if(app.continueRequested) {
+      // --slot N with --continue, at start; else the one being played, or the last.
+      resumeSlot = app.slotReplace ? app.slotReplace : slotToContinue();
+      app.slotReplace = 0;
+    }
+    if(app.slot) app.slotBefore = app.slot;
+    app.slot = 0;
+    tg_port_resume = resumeSlot && loadCheckpoint(resumeSlot);
+    if(tg_port_resume) app.slot = resumeSlot;
+    resumeState = resumeSlot && (app.gameId == TG_GAME_TOPGEAR3000 || app.md);
+    if(resumeSlot && !tg_port_resume && !resumeState) slotNotice(1);
     if(tg_port_resume && app.record) fprintf(app.record, "# %u: carried on from a championship checkpoint (can't be replayed)\n", app.frame);
   }
   app.continueRequested = false;
@@ -1725,7 +1973,21 @@ static bool runFrame(int samples) {
     // This device's player is whoever holds its first controller (or its keys, or the touch
     // controls); its buttons go kNetDelay frames ahead, read once per frame.
     uint32_t f = app.frame;
-    for(uint32_t k = f; k <= f + kNetDelay; k++) if(!net_have_local(k)) net_set_local(k, k < kNetDelay ? 0 : input[1]);
+    // For checking it without players (a developer's aid): TG_NET_INPUT, a recording this
+    // device's buttons come from (its own player's).
+    static TgInputScript script;
+    static int scripted = -1;
+    if(scripted < 0) {
+      char error[256];
+      const char* path = SDL_getenv("TG_NET_INPUT");
+      scripted = path != NULL && tg_input_script_load(path, &script, error, sizeof(error));
+      if(scripted) tg_port_quick_title = false;  // as the recording was made
+    }
+    for(uint32_t k = f; k <= f + kNetDelay; k++) {
+      if(net_have_local(k)) continue;
+      if(scripted) tg_input_script_advance(&script, k);
+      net_set_local(k, scripted ? script.state[net_local_player()] : k < kNetDelay ? 0 : input[1]);
+    }
     if(!net_ready(f)) return false;
     uint32_t mine = net_local(f), theirs = net_remote(f);
     bool host = net_local_player() == 1;
@@ -1759,16 +2021,31 @@ static bool runFrame(int samples) {
     if(app.sideBySide != tg_port_side_by_side) tg_game_set_side_by_side(app.game, app.sideBySide);
     if(app.ghost != tg_port_ghost) tg_game_set_ghost(app.game, app.ghost);
     if(app.highFps != tg_port_interp) tg_game_set_interp(app.game, app.highFps);
+    // Not in network races: the text is in the game's memory, and each device has its own times.
+    tg_game_set_best_times(app.game, app.bestTimes && app.wideOk && !app.net && !app.replaying, app.net ? net_local_player() : 0);
   } else if(app.wideOk) {
     if(margin != tg_port_wide_margin) tg_game_set_wide(app.game, margin);
     if(app.md && app.fullView != tg_port_full_view) tg_game_set_full_view(app.game, app.fullView);
     if(app.md) tg_game_set_md_smooth(app.game, app.smooth && app.smoothOk);
+    // A race for two goes at the console's pace with in-between pictures only at the high frame
+    // rate (it changes the race: the option is shared in a network race, and locked there).
+    // A replay has it as recorded (its own high frame rate stays this device's: only the race).
+    bool highFps = app.replaying ? app.replay.highFps : app.highFps && app.highFpsOk;
+    if(app.md) tg_game_set_md_two_paced(app.game, app.smooth && app.smoothOk && highFps);
     if(app.ghost != tg_port_ghost) tg_game_set_ghost(app.game, app.ghost);
   }
-  if(app.gameId == TG_GAME_TOPGEAR2 && app.wideOk) {
+  if(!app.md && app.wideOk) tg_game_set_camera_smoothing(app.game, app.camSmooth);
+  if((app.gameId == TG_GAME_TOPGEAR2 || app.gameId == TG_GAME_TOPGEAR3000) && !app.md && app.wideOk) {
     if((app.highFps && app.highFpsOk) != tg_port_interp) tg_game_set_interp(app.game, app.highFps && app.highFpsOk);
+  }
+  if(app.gameId == TG_GAME_TOPGEAR2 && app.wideOk) {
     if(app.sideBySide != tg_port_side_by_side) tg_game_set_side_by_side(app.game, app.sideBySide);
   }
+  // One view: only in network races; for checking it in a replay: TG_NET_PLAYER=1 or 2.
+  static int test = -1;
+  if(test < 0) test = SDL_getenv("TG_NET_PLAYER") ? SDL_atoi(SDL_getenv("TG_NET_PLAYER")) : 0;
+  int solo = !app.netSolo || !app.wideOk ? 0 : app.net ? net_local_player() : app.replaying ? test : 0;
+  if(solo != tg_port_solo_view || (solo && app.netInset) != tg_port_solo_inset) tg_game_set_solo_view(app.game, solo, app.netInset);
   // Progress kept on this device would make the two copies of a network race differ.
   tg2_autosave = app.autoSave && !app.replaying && !app.net && app.gameId == TG_GAME_TOPGEAR2 && !app.original;
   tg_port_rival_star = app.rivalHighlight && !app.net && app.gameId == TG_GAME_TOPGEAR && !app.original;
@@ -1781,6 +2058,10 @@ static bool runFrame(int samples) {
     if(app.smooth != app.recordedSmooth) {
       fprintf(app.record, "%u smooth %s\n", app.frame, app.smooth ? "on" : "off");
       app.recordedSmooth = app.smooth;
+    }
+    if((int) (app.highFps && app.highFpsOk) != app.recordedHighFps) {
+      fprintf(app.record, "%u highfps %s\n", app.frame, app.highFps && app.highFpsOk ? "on" : "off");
+      app.recordedHighFps = app.highFps && app.highFpsOk;
     }
     if(app.fullView != app.recordedFullView) {
       fprintf(app.record, "%u fullview %s\n", app.frame, app.fullView ? "on" : "off");
@@ -1810,9 +2091,20 @@ static bool runFrame(int samples) {
         app.recorded[p] = input[p];
       }
     }
+    if(app.net && app.frame % 120 == 0) {
+      fflush(app.record);
+      if(ftell(app.record) > kNetRecordMost) {
+        fprintf(app.record, "# stopped at frame %u: the size limit\n", app.frame);
+        fclose(app.record);
+        app.record = NULL;
+      }
+    }
   }
   if(reset) tg_game_reset(app.game, false);
-  if(resumeState && !loadCheckpointState()) SDL_Log("The championship's checkpoint didn't load");
+  if(resumeState) {
+    if(loadCheckpointState(resumeSlot)) app.slot = resumeSlot;
+    else slotNotice(1);
+  }
   if(app.replaying && app.replay.unlockPending) {
     uint16_t u = app.replay.unlock;
     uint8_t open[3] = {u & 15, (u >> 4) & 15, (u >> 8) & 15};
@@ -1852,10 +2144,19 @@ static bool runFrame(int samples) {
   if(tg_port_checkpoint_over) {
     // The championship's end: its checkpoint (before the last race) isn't offered again.
     tg_port_checkpoint_over = false;
-    if(checkpointsOn() && canContinue()) SDL_RemovePath(checkpointFile());
+    if(checkpointsOn() && slotUsed(app.slot, NULL)) removeCheckpoint(app.slot);
+    app.slot = 0;
+  }
+  if(tg_port_checkpoint_fresh) {
+    // Back at the title: what is started from here is another championship.
+    tg_port_checkpoint_fresh = tg_port_raced = false;
+    if(app.slot) app.slotBefore = app.slot;
+    app.slot = 0;
   }
   // A new best race is saved straight away (not while replaying someone's recording).
   if(app.ghostOk && tg_game_ghosts_changed(app.game) && !app.replaying && app.ghostPath[0]) tg_game_save_ghosts(app.game, app.ghostPath);
+  if(app.gameId == TG_GAME_TOPGEAR && tg_game_best_times_changed(app.game) && app.wideOk && !app.replaying && app.bestTimesPath[0])
+    tg_game_save_best_times(app.game, app.bestTimesPath);
   if(app.autoSave && !app.replaying && !app.net && app.gameId == TG_GAME_TOPGEAR) {
     uint8_t open[3];
     tg_game_progress(app.game, open);
@@ -2036,14 +2337,14 @@ static void rebind(int button, bool pad, int player, int code) {
 // devices must keep theirs alike), and the ones this game doesn't have: space-separated names.
 static void menuRules(char* locked, size_t lockedSize, char* hidden, size_t hiddenSize) {
   locked[0] = hidden[0] = 0;
-  if(app.replaying) SDL_strlcat(locked, "wide full_view side_by_side smooth high_fps ghost ", lockedSize);
+  if(app.replaying) SDL_strlcat(locked, "wide full_view side_by_side smooth high_fps ghost best_times ", lockedSize);
   if(app.net) {
     for(size_t i = 0; i < SDL_arraysize(kNetShared); i++) {
       if(!netShared(kNetShared[i])) continue;
       SDL_strlcat(locked, kNetShared[i], lockedSize);
       SDL_strlcat(locked, " ", lockedSize);
     }
-    SDL_strlcat(locked, app.md ? "ghost " : "wide ghost ", lockedSize);
+    SDL_strlcat(locked, app.md ? "ghost " : "wide ghost best_times ", lockedSize);
     SDL_strlcat(hidden, "reset ", hiddenSize);
   }
   if(!app.highFpsOk || !app.smoothOk) SDL_strlcat(hidden, "high_fps ", hiddenSize);
@@ -2055,10 +2356,12 @@ static void menuRules(char* locked, size_t lockedSize, char* hidden, size_t hidd
   if(!app.md) SDL_strlcat(hidden, "md_mix ", hiddenSize);
   else if(!mdMusicOk()) SDL_strlcat(locked, "md_music ", lockedSize);
   if(!app.extrasOk) SDL_strlcat(hidden, "side_by_side ", hiddenSize);
+  if(!app.net || !app.wideOk) SDL_strlcat(hidden, "net_own_view ", hiddenSize);
   if(!app.autoSaveOk) SDL_strlcat(hidden, "auto_save ", hiddenSize);
   if(!app.wideOk || !wideDisplay()) SDL_strlcat(hidden, "wide side_by_side ", hiddenSize);
+  if(app.md || !app.wideOk) SDL_strlcat(hidden, "camera_smoothing ", hiddenSize);
   if(!app.ghostOk) SDL_strlcat(hidden, "ghost ", hiddenSize);
-  if(app.gameId != TG_GAME_TOPGEAR) SDL_strlcat(hidden, "lap_counter rival_highlight ", hiddenSize);
+  if(app.gameId != TG_GAME_TOPGEAR) SDL_strlcat(hidden, "lap_counter rival_highlight best_times ", hiddenSize);
   // The Mega Drive game's full view is its races at full height, without the black bands.
   if(app.plain) SDL_strlcat(hidden, app.md ? "map_top speed_bottom " : "full_view map_top speed_bottom ", hiddenSize);
   if(!canContinue() || app.net) SDL_strlcat(hidden, "continue ", hiddenSize);
@@ -2076,7 +2379,7 @@ static bool listed(const char* list, const char* name) {
 
 enum {
   M_RESUME = 1, M_CONTINUE, M_RESET, M_QUIT,
-  M_VIEW, M_MAP, M_SPEED, M_SIDE, M_LAPS, M_RIVAL, M_REAR, M_GHOST,
+  M_VIEW, M_MAP, M_SPEED, M_CAMERA, M_SIDE, M_NETVIEW, M_LAPS, M_RIVAL, M_REAR, M_GHOST, M_BEST,
   M_MODERN, M_DEADZONE, M_RUMBLE, M_SWAP, M_KEYS1, M_KEYS2, M_PADS,
   M_LANGUAGE, M_AUTOSAVE, M_MUSIC, M_MDMUSIC, M_MDMIX,
   M_FULLSCREEN, M_WIDE, M_BLUR, M_ASPECT, M_FILTER, M_INTEGER, M_TV,
@@ -2091,7 +2394,7 @@ static const int kStickDeadZones[] = {1, 2, 4, 6, 8, 10, 12, 15, 20, 25};
 
 static const char* menuOnOff(bool b) { return S(b ? S_on : S_off); }
 
-static char menuLocked[512], menuHidden[256];
+static char menuLocked[512], menuHidden[384];
 
 // An option row: key is its settings name (for the locked and hidden lists).
 static void menuOption(int id, const char* key, int label, int desc, const char* value) {
@@ -2129,12 +2432,18 @@ static void menuBuildOptions(void) {
   }
   menuOption(M_MAP, "map_top", S_setting_map, S_setting_map_desc, S(app.mapTop ? S_pos_top : S_pos_bottom));
   menuOption(M_SPEED, "speed_bottom", S_setting_speed, S_setting_speed_desc, S(app.speedBottom ? S_pos_bottom : S_pos_top));
+  menuToggle(M_CAMERA, "camera_smoothing", S_setting_camera, S_setting_camera_desc, app.camSmooth);
   menuToggle(M_SIDE, "side_by_side", S_setting_side, S_setting_side_desc, app.sideBySide);
+  {
+    const int names[3] = {S_netview_both, S_netview_own, S_netview_inset};
+    menuOption(M_NETVIEW, "net_own_view", S_setting_netview, S_setting_netview_desc, S(names[!app.netSolo ? 0 : app.netInset ? 2 : 1]));
+  }
   menuSection(S_section_assists);
   menuToggle(M_LAPS, "lap_counter", S_setting_laps, S_setting_laps_desc, app.lapCounter);
   menuToggle(M_RIVAL, "rival_highlight", S_setting_rival, S_setting_rival_desc, app.rivalHighlight);
   menuToggle(M_REAR, "rear_warning", S_setting_rear, S_setting_rear_desc, app.rearWarning);
   menuToggle(M_GHOST, "ghost", S_setting_ghost, S_setting_ghost_desc, app.ghost);
+  menuToggle(M_BEST, "best_times", S_setting_best, S_setting_best_desc, app.bestTimes);
   menuSection(S_menu_section_controls);
   menuToggle(M_MODERN, "modern_controls", S_setting_modern, S_setting_modern_desc, app.modernControls);
   char dz[16];
@@ -2412,10 +2721,18 @@ static void menuRow(int id, int dir, bool chosen) {
     case M_MAP: app.mapTop = !app.mapTop; break;
     case M_SPEED: app.speedBottom = !app.speedBottom; break;
     case M_SIDE: app.sideBySide = !app.sideBySide; break;
+    case M_NETVIEW: {
+      int v = wrap3((!app.netSolo ? 0 : app.netInset ? 2 : 1) + s);
+      app.netSolo = v > 0;
+      app.netInset = v == 2;
+      break;
+    }
     case M_LAPS: app.lapCounter = !app.lapCounter; break;
     case M_RIVAL: app.rivalHighlight = !app.rivalHighlight; break;
     case M_REAR: app.rearWarning = !app.rearWarning; break;
     case M_GHOST: app.ghost = !app.ghost; break;
+    case M_CAMERA: app.camSmooth = !app.camSmooth; break;
+    case M_BEST: app.bestTimes = !app.bestTimes; break;
     case M_MODERN: app.modernControls = !app.modernControls; break;
     case M_DEADZONE: {
       int i = 0, n = (int) SDL_arraysize(kStickDeadZones);
@@ -2508,8 +2825,8 @@ static void openMenu(void) {
 #ifdef __ANDROID__
   // GameMenu.java shows it: the options, the ones that can't change now and the ones this
   // game doesn't have.
-  char settings[1024], locked[512], hidden[256];
-  settingsText(settings, sizeof(settings));
+  char settings[1024], locked[768], hidden[384];
+  settingsText(settings, sizeof(settings), false);
   menuRules(locked, sizeof(locked), hidden, sizeof(hidden));
   SDL_strlcat(locked, "|", sizeof(locked));  // then the hidden ones
   SDL_strlcat(locked, hidden, sizeof(locked));
@@ -2930,6 +3247,7 @@ int main(int argc, char** argv) {
   app.aspect = ASPECT_4_3;
   app.vsync = true;
   app.rearWarning = true;
+  app.netSolo = app.netInset = true;
   app.modernControls = true;
   app.stickDead = 4;
   app.rivalHighlight = true;
@@ -2945,7 +3263,7 @@ int main(int argc, char** argv) {
   }
   // Everywhere: widescreen (unless the screen is 4:3), the full-screen view (1-player races fill the screen, no
   // computer's view below), smooth motion, rumble and auto-save. Pictures drawn between
-  // frames only on a screen faster than 60 Hz (and always on a Steam Deck, as before).
+  // frames only on a screen of 120 Hz or more (and always on a Steam Deck, as before).
   // settings.txt and the menus still change them.
   // The Mega Drive music in the SNES Top Gear 2 stays off until it is asked for.
   app.wide = wideDisplay();
@@ -2981,6 +3299,7 @@ int main(int argc, char** argv) {
   const char* replayPath = NULL;
   const char* dspArg = NULL;
   const char* netJoin = NULL;
+  const char* netRecord = NULL;  // --net-record: where a network race's buttons go (Android)
   int netHostPort = 0;
 #if defined(__ANDROID__) || defined(SDL_PLATFORM_IOS)
   bool record = false;  // Android closes apps without warning: the files would stay empty
@@ -3002,10 +3321,16 @@ int main(int argc, char** argv) {
     else if(strcmp(argv[i], "--wide") == 0) app.wide = true;
     else if(strcmp(argv[i], "--side-by-side") == 0) app.sideBySide = true;
     else if(strcmp(argv[i], "--ghost") == 0) app.ghost = true;
+    else if(strcmp(argv[i], "--smooth-camera") == 0) app.camSmooth = true;
+    else if(strcmp(argv[i], "--best-times") == 0) app.bestTimes = true;
     else if(strcmp(argv[i], "--lap-counter") == 0) app.lapCounter = true;
     else if(strcmp(argv[i], "--rival") == 0) app.rivalHighlight = true;
     else if(strcmp(argv[i], "--auto-save") == 0) app.autoSave = true;
     else if(strcmp(argv[i], "--continue") == 0) app.resetRequested = app.continueRequested = true;  // as Shift+F5 at start
+    else if(strcmp(argv[i], "--slot") == 0 && i + 1 < argc) {  // the championship to carry on, or to replace
+      int slot = atoi(argv[++i]);
+      app.slotReplace = slot >= 1 && slot <= kSlots ? slot : 0;
+    }
     else if(strcmp(argv[i], "--tv-colour") == 0) app.tvColour = true;
     else if(strcmp(argv[i], "--high-fps") == 0) app.highFps = app.smooth = true;
     else if(strcmp(argv[i], "--vsync") == 0) app.vsync = true;
@@ -3020,6 +3345,7 @@ int main(int argc, char** argv) {
     else if(strcmp(argv[i], "--net-host") == 0) netHostPort = i + 1 < argc && atoi(argv[i + 1]) > 0 ? atoi(argv[++i]) : TG_NET_PORT;
     else if(strcmp(argv[i], "--net-join") == 0 && i + 1 < argc) netJoin = argv[++i];
     else if(strcmp(argv[i], "--net-name") == 0 && i + 1 < argc) net_set_name(argv[++i]);
+    else if(strcmp(argv[i], "--net-record") == 0 && i + 1 < argc) netRecord = argv[++i];
     else romArg = argv[i];
   }
 
@@ -3086,7 +3412,7 @@ int main(int argc, char** argv) {
   // Smooth motion: the C port runs the race every frame; the Mega Drive game's race is run in C
   // too and drawn from its state, at any moment (md_tg2_set_smooth).
   app.smoothOk = !original || app.md;
-  app.highFpsOk = (!original && rom.game != TG_GAME_TOPGEAR3000) || app.md;
+  app.highFpsOk = !original || app.md;
   // Top Gear 3000 has no side by side yet (nor countries to remember: its auto-save is the
   // championship's checkpoint only).
   app.extrasOk = !original && rom.game != TG_GAME_TOPGEAR3000;
@@ -3115,7 +3441,9 @@ int main(int argc, char** argv) {
   if(pref) {
     // One file per game: Top Gear 2's courses are numbered differently.
     snprintf(app.ghostPath, sizeof(app.ghostPath), app.gameId == TG_GAME_TOPGEAR2 ? "%sghosts2.bin" : app.gameId == TG_GAME_TOPGEAR3000 ? "%sghosts3.bin" : "%sghosts.bin", pref);
+    if(app.gameId == TG_GAME_TOPGEAR) snprintf(app.bestTimesPath, sizeof(app.bestTimesPath), "%sbest-times.txt", pref);
     SDL_free(pref);
+    if(app.bestTimesPath[0] && app.wideOk) tg_game_load_best_times(app.game, app.bestTimesPath);
     if(app.ghostOk) tg_game_load_ghosts(app.game, app.ghostPath);
   }
   startCheevos(&rom);
@@ -3154,6 +3482,7 @@ int main(int argc, char** argv) {
   if(app.audio) SDL_ResumeAudioStreamDevice(app.audio);
 
   if(netHostPort || netJoin) {
+    keepOwnSettings();
     app.net = true;
     applyMusic();
     record = false;
@@ -3182,6 +3511,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     app.ghost = false;  // ghosts are this device's own races
+    if(netRecord) startNetRecording(netRecord);
   }
 
   Uint64 next = SDL_GetTicksNS();
@@ -3259,7 +3589,7 @@ int main(int argc, char** argv) {
             if(e.key.key == SDLK_F3) { app.integerScale = !app.integerScale; updateTitle(); break; }
             if(e.key.key == SDLK_F4) { app.filter = (app.filter + 1) % FILTER_COUNT; updateTitle(); break; }
             if(e.key.key == SDLK_F5) { app.resetRequested = true; app.continueRequested = (e.key.mod & SDL_KMOD_SHIFT) != 0; break; }
-            if(e.key.key == SDLK_F6 && (e.key.mod & SDL_KMOD_SHIFT) && app.highFpsOk) {
+            if(e.key.key == SDLK_F6 && (e.key.mod & SDL_KMOD_SHIFT) && app.highFpsOk && !app.net) {
               // In-between frames need the race to move every frame: smooth motion comes on too.
               app.highFps = !app.highFps;
               if(app.highFps && !app.replaying) app.smooth = true;
@@ -3358,6 +3688,7 @@ int main(int argc, char** argv) {
           updateTitle();
         }
         app.netSettingsApplied = true;
+        recordSettings("options after the host's came");
       }
       if(ns == NET_WAITING) {
         if(menu.open) break;  // Back while waiting: give up
@@ -3434,6 +3765,7 @@ int main(int argc, char** argv) {
   for(int i = 0; i < 2; i++) if(app.pads[i]) SDL_CloseGamepad(app.pads[i]);
   if(app.audio) SDL_DestroyAudioStream(app.audio);
   SDL_DestroyTexture(app.texture);
+  if(app.insetTexture) SDL_DestroyTexture(app.insetTexture);
 #ifndef __ANDROID__
   for(size_t i = 0; i < SDL_arraysize(menuBadges); i++) if(menuBadges[i].tex) SDL_DestroyTexture(menuBadges[i].tex);
   ui_quit();

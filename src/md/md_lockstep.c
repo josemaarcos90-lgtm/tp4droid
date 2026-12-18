@@ -79,6 +79,7 @@ static bool runUntil(Md* md, const MdPortFunc* f, uint32_t ret, uint32_t sp) {
   runSteps = 0;
   for(int i = 0; i < kMaxSteps; i++) {
     if(md->cpu.a[7] == sp && atEnd(md->cpu.pc, f, ret)) { back = true; runSteps = i; break; }
+    if(f == NULL && md_port_watch) md_port_watch(md);
     md->cpu.irqLine = 0;
     m68k_step(&md->cpu);
     if(md->cpu.a[7] < lowestSp) lowestSp = md->cpu.a[7];
@@ -86,6 +87,8 @@ static bool runUntil(Md* md, const MdPortFunc* f, uint32_t ret, uint32_t sp) {
   md->cpu.irqLine = irq;
   return back;
 }
+
+void (*md_port_watch)(Md* md);
 
 void md_port_call(Md* md, uint32_t target, uint32_t ret) {
   uint32_t sp = md->cpu.a[7];

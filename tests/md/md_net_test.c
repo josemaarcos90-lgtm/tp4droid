@@ -5,8 +5,10 @@
 // Two copies in two processes, one for each player, swap their buttons through the loopback
 // address: from power-on, through the menus, into a race where both drive, with the stick and
 // the triggers part-way for some of it. The two screens differ (one wide and at full height),
-// the rest is as the host has it. Their RAM is compared every frame at the end, and by the
-// network's own checksums on the way.
+// the rest is as the host has it; the second time each shows only its own player's view, player
+// 2's with the other's in a small window. Their RAM is compared every frame at the end, and by the
+// network's own checksums on the way. The third time the race goes at the console's pace, drawn
+// with pictures in between (the high frame rate).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,15 +57,20 @@ static uint32_t hashOf(const MdTg2* g) {
 }
 
 // One copy of the game, as this player; a hash for every frame and where the cars end to out.
-static int play(int player, bool smooth, int out) {
+// smooth: 0 off, 1 on (in a race for two the 68000 runs twice as fast), 2 on at the console's
+// pace with pictures in between (md_tg2_set_two_paced).
+static int play(int player, int smooth, int out) {
   MdTg2* g = md_tg2_create(rom, romSize);
   if(g == NULL) return 1;
-  md_tg2_set_smooth(g, smooth);
-  md_tg2_set_portuguese(g, smooth);
+  md_tg2_set_smooth(g, smooth != 0);
+  md_tg2_set_two_paced(g, smooth == 2);
+  md_tg2_set_portuguese(g, smooth != 0);
   if(player == 2) {
     md_tg2_set_wide(g, 43);
     md_tg2_set_full_height(g, true);
   }
+  bool solo = smooth != 0;
+  if(solo) md_tg2_set_solo(g, player, player == 2);
   bool ok = player == 1 ? net_host(kPort, kGame, "") : net_join("127.0.0.1", kPort, kGame);
   static uint32_t hashes[kFrames + 2];
   static int16_t sound[800 * 2];
@@ -80,9 +87,22 @@ static int play(int player, bool smooth, int out) {
     set(g, 3 - player, net_remote(f));
     md_tg2_run_frame(g);
     md_tg2_get_samples(g, sound, 800, 48000);
+    if(smooth == 2) md_tg2_between(g, 0.5);   // only drawn: nothing of the game changes
     // The menu for two has a black backdrop (a scroll value once ended up as its colour).
     const MdVdp* v = &md_tg2_md(g)->vdp;
     if(f >= 2012 && f < 2140 && (v->cram[0] | v->cram[1])) { fprintf(stderr, "player %d: a coloured backdrop at %u\n", player, f); return 1; }
+    // One view: lit from top to bottom, and the small window's picture only where it was asked for.
+    if(solo && f == 3000) {
+      int w = 0, dark = 0, lit = 0;
+      const uint32_t* p = md_tg2_wide_pixels(g, &w);
+      const uint32_t* inset = md_tg2_inset_pixels(g);
+      for(int y = 0; p && y < 224; y++) dark += (p[y * w + w / 4] & 0xFFFFFF) == 0;
+      for(int i = 0; inset && i < 256 * 104; i++) lit += (inset[i] & 0xFFFFFF) != 0;
+      if(p == NULL || dark > 60 || (inset != NULL) != (player == 2) || (inset && lit < 256 * 104 / 2)) {
+        fprintf(stderr, "player %d's own view isn't whole (%d dark, window %d)\n", player, dark, lit);
+        return 1;
+      }
+    }
     // At full height player 2's picture has no black bands around the two views.
     if(player == 2 && f == 3000) {
       int w = 0;
@@ -119,7 +139,7 @@ int main(int argc, char** argv) {
   romSize = fread(rom, 1, sizeof rom, f);
   fclose(f);
   int failed = 0;
-  for(int smooth = 0; smooth < 2; smooth++) {
+  for(int smooth = 0; smooth < 3; smooth++) {
     int fd[2][2];
     pid_t pid[2];
     fflush(stdout);

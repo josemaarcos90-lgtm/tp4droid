@@ -640,7 +640,17 @@ void md_renderLineWide(const MdVdp* vdp, int line, uint32_t* pixels, int width, 
   renderWideLine(vdp, line, 0, pixels, width, wide);
 }
 
+int md_rowB(const MdVdp* vdp, int line) {
+  return (line + vscrollFor(vdp, 0, 1)) & 511;
+}
+
+static void renderSolo(const MdVdp* vdp, int line, uint32_t* picture, const MdWide* wide);
+
 void md_renderWide(const MdVdp* vdp, int line, uint32_t* picture, const MdWide* wide) {
+  if(wide->solo && wide->two) {
+    renderSolo(vdp, line, picture, wide);
+    return;
+  }
   const int width = wide->width;
   if(!wide->race || !wide->tall) {
     renderWideLine(vdp, line, 0, picture + (size_t) line * (size_t) width, width, wide);
@@ -663,4 +673,272 @@ void md_renderWide(const MdVdp* vdp, int line, uint32_t* picture, const MdWide* 
   }
   for(int up = sky; up >= 0; up--)
     renderWideLine(vdp, line, up, picture + (size_t) (row - up) * (size_t) width, width, wide);
+}
+
+// ---------------------------------------------------------------------------------------
+// A race for two with one player's view over the whole picture (MdSolo): the view's lines are
+// kept as the game shows them, and the picture is made of them after the last one. The road
+// is drawn taller, each line between the two of the view it falls on; the sky goes on above it;
+// the objects move with the ground they stand on and keep their size, and so does the car.
+
+typedef struct SoloView {
+  const MdVdp* vdp;
+  const MdWide* wide;
+  int first, count;      // the view's lines on the game's screen
+  int horizon, outHorizon;
+  double scale;
+  int rows, width, margin;
+  bool hud;
+  int hudDy, carDy, messageDy;
+  bool split[96];        // lines with the dashboard and the car in plane A
+  int rain, rainSlope;   // the first line of rain, or -1, and how it slants
+} SoloView;
+
+static int soloRowB(const SoloView* s, int i) {
+  return (s->first + i + s->wide->solo->line[s->first + i].vsB) & 511;
+}
+
+// Where a row of the view goes in the picture.
+static int soloMap(const SoloView* s, int i) {
+  if(i < s->horizon) return i + s->outHorizon - s->horizon;
+  return s->outHorizon + (int) ((i - s->horizon + 1) * s->scale + 0.5) - 1;
+}
+
+static void soloSetup(SoloView* s, double most) {
+  const MdSolo* solo = s->wide->solo;
+  Plane pa = planeA(s->vdp);
+  s->horizon = s->count - 1;
+  for(int i = 0; i < s->count; i++)
+    if(soloRowB(s, i) < 432) { s->horizon = i; break; }
+  s->scale = (double) (s->rows - s->horizon) / (s->count - s->horizon);
+  if(s->scale > most) s->scale = most;
+  s->outHorizon = s->rows - (int) ((s->count - s->horizon) * s->scale + 0.5);
+  // Plane A's lines: the dashboard's, or rain (a little to the side of the line before, all
+  // the same way), or a strip of a structure over the road.
+  int slanted = 0, slope = 0;
+  for(int i = 1; i < s->count; i++) {
+    int d = ((solo->line[s->first + i].hsA - solo->line[s->first + i - 1].hsA + 512) & 1023) - 512;
+    if(d == 1 || d == -1) { slanted++; slope += d; }
+  }
+  s->rain = -1;
+  s->rainSlope = slope < 0 ? -1 : 1;
+  if(slanted > s->count / 2 && (slope == slanted || slope == -slanted)) {
+    for(int i = 0; i + 1 < s->count && s->rain < 0; i++) {
+      const struct MdSoloLine* l = &solo->line[s->first + i];
+      int d = ((solo->line[s->first + i + 1].hsA - l->hsA + 512) & 1023) - 512, drops = 0, high;
+      if(d != s->rainSlope) continue;
+      for(int x = 0; x < 512; x++) drops += planePixel(s->vdp, pa, x, s->first + i, l->hsA, l->vsA, &high) >= 0;
+      if(drops < 128) s->rain = i;
+    }
+  }
+  int bottom = -1;       // the car's last row
+  for(int i = 0; i < s->count; i++) {
+    const struct MdSoloLine* l = &solo->line[s->first + i];
+    s->split[i] = s->rain < 0 && (l->hsA == 0 || l->hsA == 256);
+    if(s->split[i]) {
+      // A structure's strip can be there too: the same colour across where the parts meet.
+      int high, e[4];
+      for(int k = 0; k < 4; k++)
+        e[k] = planePixel(s->vdp, pa, (k < 2 ? HUD_LEFT : HUD_RIGHT2) - !(k & 1), s->first + i, l->hsA, l->vsA, &high);
+      if((e[0] >= 0 && e[0] == e[1]) || (e[2] >= 0 && e[2] == e[3])) s->split[i] = false;
+    }
+    if(!s->split[i] || i < 48) continue;
+    for(int x = 96; x < 160; x++) {
+      int high;
+      if(planePixel(s->vdp, pa, x, s->first + i, l->hsA, l->vsA, &high) >= 0) { bottom = i; break; }
+    }
+  }
+  if(bottom < s->count - 12) bottom = s->count - 3;   // it is made of sprites, or in the air
+  s->carDy = soloMap(s, bottom) - bottom;
+  s->hudDy = s->hud ? 6 : 0;
+  s->messageDy = s->hud ? 38 : s->rows - s->count;
+}
+
+static void soloPlaneB(const SoloView* s, int y, Line* l) {
+  const MdSolo* solo = s->wide->solo;
+  int row, hs;
+  bool road;
+  if(y >= s->outHorizon) {
+    double src = s->horizon + (y + 0.5 - s->outHorizon) / s->scale - 0.5;
+    if(src < s->horizon) src = s->horizon;
+    if(src > s->count - 1) src = s->count - 1;
+    int a = (int) src, b = a + 1 < s->count ? a + 1 : a;
+    double t = src - a;
+    int ra = soloRowB(s, a), rb = soloRowB(s, b);
+    int ha = solo->line[s->first + a].hsB, hb = solo->line[s->first + b].hsB;
+    int near = t < 0.5 ? ra : rb;
+    // The same colour phase (bands of 144 rows, then two of 72): the row between the two.
+    int band = near < 288 ? near / 144 * 144 : 288 + (near - 288) / 72 * 72, size = near < 288 ? 144 : 72;
+    int ia = (ra < 288 ? ra % 144 : (ra - 288) % 72 * 2), ib = (rb < 288 ? rb % 144 : (rb - 288) % 72 * 2);
+    double in = ib - ia > 16 || ia - ib > 16 ? (t < 0.5 ? ia : ib) : ia + (ib - ia) * t;
+    row = near;
+    if(near < 432) {
+      int at = (int) ((size == 72 ? in / 2 : in) + 0.5);
+      row = band + (at > size - 1 ? size - 1 : at);
+    }
+    road = near < 432;
+    int d = ((hb - ha + 512) & 1023) - 512;
+    hs = d > 64 || d < -64 ? (t < 0.5 ? ha : hb) : (ha + (int) (d * t + (d < 0 ? -0.5 : 0.5))) & 1023;
+  } else {
+    // The sky is the rows from 448 on, and above its first row there is only more of it. With
+    // the road up to the view's top there is the grass behind it (441).
+    int i = y - (s->outHorizon - s->horizon), at = i < 0 ? 0 : i;
+    row = soloRowB(s, at);
+    if(i < 0 && row >= 448) row = row + i > 448 ? row + i : 448;
+    else if(i < 0 && row < 432) row = 441;
+    hs = solo->line[s->first + at].hsB;
+    road = false;
+  }
+  int centre = hs & 511;
+  if(centre > 128 + 256) centre -= 512;
+  Plane pb = planeB(s->vdp);
+  for(int x = 0; x < s->width; x++) {
+    int px = x - s->margin, high = 0;
+    if(road) px = px - centre > 256 ? centre + 256 : px - centre < -256 ? centre - 256 : px;
+    int c = planePixelFill(s->vdp, pb, px, row, hs, 0, &high, s->wide);
+    if(c >= 0) put(l, x, s->width, high ? RANK_B_HIGH : RANK_B_LOW, cramColour(s->vdp, c));
+  }
+}
+
+static void soloA(const SoloView* s, int i, int from, int to, int shift, Line* l) {
+  const struct MdSoloLine* k = &s->wide->solo->line[s->first + i];
+  Plane pa = planeA(s->vdp);
+  for(int ox = from; ox < to; ox++) {
+    int high = 0, c = planePixel(s->vdp, pa, ox, s->first + i, k->hsA, k->vsA, &high);
+    if(c >= 0) put(l, ox + shift, s->width, high ? RANK_A_HIGH : RANK_A_LOW, cramColour(s->vdp, c));
+  }
+}
+
+static void soloPlaneA(const SoloView* s, int y, Line* l) {
+  Plane pa = planeA(s->vdp);
+  if(s->rain >= 0) {
+    // On every line, the rows going on from the first's; the drops repeat every 256 rows.
+    const struct MdSoloLine* k = &s->wide->solo->line[s->first + s->rain];
+    int row = (s->first + y + k->vsA) & 511, hs = (k->hsA + s->rainSlope * (y - s->rain)) & 1023;
+    if(row < 256) row += 256;
+    for(int x = 0; x < s->width; x++) {
+      int high = 0, c = planePixel(s->vdp, pa, x - s->margin, row, hs, 0, &high);
+      if(c >= 0) put(l, x, s->width, high ? RANK_A_HIGH : RANK_A_LOW, cramColour(s->vdp, c));
+    }
+    return;
+  }
+  int i = y - s->hudDy;
+  if(s->hud && i >= 0 && i < s->count && s->split[i]) {
+    soloA(s, i, 0, HUD_LEFT, 0, l);
+    soloA(s, i, HUD_RIGHT2, 256, 2 * s->margin, l);
+  }
+  i = y - s->carDy;
+  if(i >= 0 && i < s->count && s->split[i]) soloA(s, i, HUD_LEFT, HUD_RIGHT2, s->margin, l);
+  // A structure over the road goes with it.
+  i = y >= s->outHorizon ? s->horizon + (int) ((y - s->outHorizon) / s->scale) : y - (s->outHorizon - s->horizon);
+  if(i < 0) i = 0;
+  if(i >= s->count) i = s->count - 1;
+  if(s->split[i]) return;
+  const struct MdSoloLine* k = &s->wide->solo->line[s->first + i];
+  for(int x = 0; x < s->width; x++) {
+    int ox = x - s->margin, high = 0;
+    ox = ox < 0 ? 0 : ox > 255 ? 255 : ox;
+    int c = planePixel(s->vdp, pa, ox, s->first + i, k->hsA, k->vsA, &high);
+    if(c >= 0) put(l, x, s->width, high ? RANK_A_HIGH : RANK_A_LOW, cramColour(s->vdp, c));
+  }
+}
+
+typedef struct SoloSprite { int16_t x, y; uint16_t size, tile; int16_t dy, order; } SoloSprite;
+
+static void composeSolo(const MdVdp* vdp, const MdWide* wide, bool second, uint32_t* pixels, int width,
+                        int rows, double most, bool hud) {
+  static SoloSprite list[80 + 256];
+  static int16_t masked[224];      // from which sprite on a line of the game's hides the rest
+  SoloView s = {.vdp = vdp, .wide = wide, .rows = rows, .width = width, .margin = (width - 256) / 2, .hud = hud};
+  s.first = second ? MD_VIEW2_TOP : MD_VIEW1_TOP;
+  s.count = (second ? MD_VIEW2_END : MD_VIEW1_END) - s.first;
+  soloSetup(&s, most);
+
+  int n = 0, index = 0, base = (vdp->reg[5] & 0x7F) << 9;
+  bool other[224] = {false};
+  for(int i = 0; i < 224; i++) masked[i] = 0x7FFF;
+  for(int k = 0; k < 80; k++) {
+    uint32_t o = (uint32_t) base + (uint32_t) index * 8;
+    uint16_t w0 = word(vdp, o) & 0x1FF, w1 = word(vdp, o + 2), w2 = word(vdp, o + 4), w3 = word(vdp, o + 6) & 0x1FF;
+    int y = w0 - 128, w = ((w1 >> 10 & 3) + 1) * 8, h = ((w1 >> 8 & 3) + 1) * 8, x = w3 - 128;
+    for(int r = y < 0 ? 0 : y; r < y + h && r < 224; r++) {
+      if(w3 != 0) other[r] = true;
+      else if(other[r] && masked[r] == 0x7FFF) masked[r] = (int16_t) k;
+    }
+    bool view2 = y + h / 2 >= (MD_VIEW1_END + MD_VIEW2_TOP) / 2;
+    int tile = w2 & 0x7FF, dy = 0, dx = s.margin;
+    bool world = false, show = w3 != 0;
+    for(int e = 0; e < wide->extraCount && !world; e++) {
+      const uint16_t* g = wide->extras[e];
+      if(!(g[3] & MD_EXTRA_SHOWN) || g[0] != w0 || g[2] != w2 || (g[3] & 0x1FF) != w3 || g[1] != (w1 & 0xFF00)) continue;
+      world = true;
+      view2 = (g[3] & MD_EXTRA_VIEW2) != 0;
+      dy = soloMap(&s, wide->extraGround[e] - s.first) - (wide->extraGround[e] - s.first);
+    }
+    if(!world) {
+      bool left = tile <= wide->hudTile1 && x + w <= HUD_LEFT + 8, right = tile <= wide->hudTile1 && x >= HUD_RIGHT2 - 8;
+      if(left || right) {
+        dx = left ? 0 : 2 * s.margin;
+        dy = s.hudDy;
+        show = show && hud;
+      } else if(tile >= 0x200) {
+        // Things too far for the object loop, a tile each (the messages' tiles are below).
+        dy = soloMap(&s, y + h - s.first) - (y + h - s.first);
+      } else dy = y + h - s.first > 56 ? s.carDy : s.messageDy;
+    }
+    if(show && view2 == second) list[n++] = (SoloSprite) {(int16_t) (x + dx), (int16_t) y, w1, w2, (int16_t) dy, (int16_t) k};
+    int link = w1 & 0x7F;
+    if(link == 0 || link <= index) break;
+    index = link;
+  }
+  for(int e = 0; e < wide->extraCount; e++) {
+    const uint16_t* g = wide->extras[e];
+    if((g[3] & MD_EXTRA_SHOWN) || ((g[3] & MD_EXTRA_VIEW2) != 0) != second) continue;
+    int ground = wide->extraGround[e] - s.first;
+    list[n++] = (SoloSprite) {(int16_t) ((g[3] & 0x1FF) - 128 + s.margin), (int16_t) ((g[0] & 0x1FF) - 128), g[1], g[2],
+                              (int16_t) (soloMap(&s, ground) - ground), 0x7FFE};
+  }
+
+  uint32_t back = cramColour(vdp, vdp->reg[7] & 0x3F);
+  Line l;
+  for(int y = 0; y < rows; y++) {
+    for(int x = 0; x < width; x++) { l.rank[x] = RANK_BACKDROP; l.colour[x] = back; }
+    soloPlaneB(&s, y, &l);
+    soloPlaneA(&s, y, &l);
+    for(int k = 0; k < n; k++) {
+      const SoloSprite* p = &list[k];
+      int w = ((p->size >> 10 & 3) + 1) * 8, cellH = (p->size >> 8 & 3) + 1;
+      int line = s.first + y - p->dy, row = line - p->y;   // on the game's screen
+      if(row < 0 || row >= cellH * 8) continue;
+      // What is past a hill's crest stays hidden. (Player 1's list ends with a mask for player 2's.)
+      if(line >= s.first && line < s.first + s.count && p->order >= masked[line] && (second || p->order != 0x7FFE)) continue;
+      int ty = p->tile & 0x1000 ? cellH * 8 - 1 - row : row;
+      int rank = p->tile & 0x8000 ? RANK_SPRITE_HIGH : RANK_SPRITE_LOW;
+      for(int x = 0; x < w; x++) {
+        int tx = p->tile & 0x0800 ? w - 1 - x : x;
+        int c = tilePixel(vdp, (p->tile & 0x7FF) + (tx >> 3) * cellH + (ty >> 3), p->tile >> 13 & 3, tx & 7, ty & 7);
+        if(c >= 0) put(&l, p->x + x, width, rank, cramColour(vdp, c));
+      }
+    }
+    memcpy(pixels + (size_t) y * (size_t) width, l.colour, (size_t) width * sizeof *pixels);
+  }
+}
+
+static void renderSolo(const MdVdp* vdp, int line, uint32_t* picture, const MdWide* wide) {
+  MdSolo* solo = wide->solo;
+  if(line == 0) solo->insetShown = false;
+  if(line < 0 || line >= 224) return;
+  solo->line[line] = (struct MdSoloLine) {(uint16_t) hscrollFor(vdp, line, 0), (uint16_t) hscrollFor(vdp, line, 1),
+                                          (uint16_t) vscrollFor(vdp, 0, 0), (uint16_t) vscrollFor(vdp, 0, 1)};
+  if(line != MD_VIEW2_END - 1) return;
+  int width = wide->width > 448 ? 448 : wide->width;
+  if(!wide->race || !(vdp->reg[1] & 0x40)) {
+    memset(picture, 0, (size_t) width * 224 * sizeof *picture);
+    return;
+  }
+  composeSolo(vdp, wide, solo->player == 2, picture, width, 224, 2.2, true);
+  if(solo->inset) {
+    composeSolo(vdp, wide, solo->player != 2, solo->insetPixels, 256, 104, 1, false);
+    solo->insetShown = true;
+  }
 }

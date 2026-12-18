@@ -17,6 +17,7 @@ typedef struct {
   uint16_t height, countIdx;
   uint32_t counts;
   uint16_t lineBase, lines, ptr, band, last;
+  uint16_t dash;  // the dashboard's top ($0237; player 2's $02EA)
 } Half;
 
 static uint32_t g_bank;
@@ -59,7 +60,7 @@ static void half(TgRegs* r, const Half* h) {
       entry(&y, a | 0x80, (uint16_t) (w(h->lineBase) - t + h->lines));
     }
   }
-  a = (uint16_t) (w(0x0237) + 0xB0);
+  a = (uint16_t) (w(h->dash) + 0xB0);
   if(a & 0x8000) a = 0;
   zs(r, 0x16, a);
   uint16_t d = (uint16_t) (a - z(r, 0x14));
@@ -67,7 +68,7 @@ static void half(TgRegs* r, const Half* h) {
     zs(r, 0x14, a);
     entry(&y, (uint16_t) (-d | 0x80), (uint16_t) ((a << 2) + 0xA968));
   }
-  a = (uint16_t) (w(0x0237) + 0x70);
+  a = (uint16_t) (w(h->dash) + 0x70);
   if(a & 0x8000) a = 0;
   zs(r, 0x16, a);
   d = (uint16_t) (a - z(r, 0x14));
@@ -88,15 +89,15 @@ static void half(TgRegs* r, const Half* h) {
   r->x = w(h->countIdx);
   r->y = w(0x00E0);
   r->c = true;
-  a = sbc16(r, 0xBB, w(0x0237));
+  a = sbc16(r, 0xBB, w(h->dash));
   r->c = true;
   a = sbc16(r, a, 0x70);
   tg_bus_write16(g_bank | (uint16_t) (r->y + h->last), a);
   r->a = a;
 }
 
-void Tg3RoadHdmaTables(TgRegs* r) {
-  g_bank = (uint32_t) r->db << 16;
+// The double-buffered tables' pointers move on.
+static void rotate(void) {
   uint16_t t = w(0x00E0);
   ws(0x00E0, w(0x00E4));
   ws(0x00E4, t);
@@ -110,8 +111,13 @@ void Tg3RoadHdmaTables(TgRegs* r) {
   ws(0x00D2, w(0x1E34));
   ws(0x1E34, w(0x1E30));
   ws(0x1E30, t);
-  static const Half kFar = { 0x0242, 0x0164, 0x4CFE, 0x1E3E, 0x0796, 0x00D0, 0x1536, 0x1538 };
-  static const Half kNear = { 0x1EF2, 0x0168, 0x4D4A, 0x1E40, 0x0E56, 0x00D2, 0x1556, 0x1558 };
+}
+
+void Tg3RoadHdmaTables(TgRegs* r) {
+  g_bank = (uint32_t) r->db << 16;
+  rotate();
+  static const Half kFar = { 0x0242, 0x0164, 0x4CFE, 0x1E3E, 0x0796, 0x00D0, 0x1536, 0x1538, 0x0237 };
+  static const Half kNear = { 0x1EF2, 0x0168, 0x4D4A, 0x1E40, 0x0E56, 0x00D2, 0x1556, 0x1558, 0x0237 };
   half(r, &kFar);
   half(r, &kNear);
 }
@@ -206,4 +212,25 @@ void Tg3RoadHdmaTables2p(TgRegs* r) {
     { 0x00D2, 8, 0x1EF2, 0x0168, 0x4D4A, 0x6C, 0x04, 0x1E40, 0x0E56, 0x0237, 0xA968, 0x1556, 0xA5DC, 4, 0x1558, 0xBB },
   };
   for(int i = 0; i < 4; i++) half2(r, &kHalves[i]);
+}
+
+// Network races with one player's view (solo_view.c): the one-player tables for that player.
+// Player 2's come from its lists and lines (the two-player screen's bottom half's) into the
+// one-player view's band slots: its own lie inside the taller view's lines. The hills' scroll
+// goes into those slots as $03:8989 puts it with one player ($03:8909 with two), from $D5, or
+// player 2's $D8.
+void tg3_solo_hdma(TgRegs* r, int player) {
+  g_bank = (uint32_t) r->db << 16;
+  rotate();
+  uint16_t x = w(0x00E0), d = player == 2 ? 0x00D8 : 0x00D5;
+  uint16_t hills = (uint16_t) (w(d) + 0x3C);
+  ws(0x1536 + x, hills);
+  ws(0x1556 + x, hills);
+  if(w(0x1F32) & 0x8000) ws(0x1536 + x, (uint16_t) (w(d) - (w(d) >> 3)));
+  static const Half kFar = { 0x0242, 0x0164, 0x4CFE, 0x1E3E, 0x0796, 0x00D0, 0x1536, 0x1538, 0x0237 };
+  static const Half kNear = { 0x1EF2, 0x0168, 0x4D4A, 0x1E40, 0x0E56, 0x00D2, 0x1556, 0x1558, 0x0237 };
+  static const Half kFar2 = { 0x02F5, 0x0166, 0x4D96, 0x1E42, 0x0796, 0x00D0, 0x1536, 0x1538, 0x02EA };
+  static const Half kNear2 = { 0x1EFC, 0x016A, 0x4DE2, 0x1E44, 0x0E56, 0x00D2, 0x1556, 0x1558, 0x02EA };
+  half(r, player == 2 ? &kFar2 : &kFar);
+  half(r, player == 2 ? &kNear2 : &kNear);
 }
