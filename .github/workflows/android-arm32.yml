@@ -52,6 +52,7 @@ jobs:
         working-directory: android
         run: ./gradlew --no-daemon assembleRelease -Ptp4droid.abis=armeabi-v7a
       - name: Check what is inside the APK
+        shell: bash  # with pipefail, so a failed check stops the job even through tee
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           ls -l "$apk"
