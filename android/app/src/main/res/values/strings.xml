@@ -133,6 +133,9 @@
     <string name="setting_highfps_desc">On a 120 Hz screen, extra pictures between frames: the road and cars move at the screen\'s rate. Turns smooth motion on. Off, the game needs about 40% less processing power: less heat and longer battery life.</string>
     <string name="setting_vsync">VSync</string>
     <string name="setting_vsync_desc">Waits for the screen, so pictures never tear. The game runs at the same speed either way.</string>
+    <string name="setting_resolution">Resolution</string>
+    <string name="setting_resolution_desc">The game draws a smaller picture and the screen scales it up. A lower number is lighter for a slow device. It takes effect the next time a game starts.</string>
+    <string name="resolution_auto">Screen\'s own</string>
 
     <string name="setting_touch">Touch controls</string>
     <string name="setting_touch_desc">A SNES pad on the screen. Automatic: only without a controller connected. Never: the screen ignores touches.</string>

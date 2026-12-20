@@ -546,6 +546,13 @@ public class LauncherActivity extends Activity {
             public void change(int s) { prefs.setHighFps(!prefs.on("high_fps")); }
         });
         toggle(list, R.string.setting_vsync, R.string.setting_vsync_desc, "vsync");
+        option(list, R.string.setting_resolution, R.string.setting_resolution_desc, new Choice() {
+            public String label() {
+                int lines = Prefs.RESOLUTIONS[prefs.resolution()];
+                return lines == 0 ? getString(R.string.resolution_auto) : lines + "p";
+            }
+            public void change(int s) { prefs.setResolution(wrap(prefs.resolution() + s, Prefs.RESOLUTIONS.length)); }
+        });
         defaultFocus = first;
         return scroll(list);
     }

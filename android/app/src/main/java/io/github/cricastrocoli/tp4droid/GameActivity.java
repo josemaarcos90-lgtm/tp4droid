@@ -57,6 +57,22 @@ public class GameActivity extends SDLActivity {
         return args.toArray(new String[0]);
     }
 
+    // The resolution chosen in the launcher: the game's surface gets a fixed size of that many
+    // lines (the screen's shape kept), and Android scales it up to the screen. Never above the
+    // screen's own size.
+    @SuppressWarnings("deprecation")
+    private void applyResolution() {
+        int lines = Prefs.RESOLUTIONS[new Prefs(this).resolution()];
+        if (lines == 0 || mSurface == null) return;
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        int longSide = Math.max(dm.widthPixels, dm.heightPixels);
+        int shortSide = Math.min(dm.widthPixels, dm.heightPixels);
+        if (shortSide <= 0 || lines >= shortSide) return;
+        int width = Math.round(lines * (float) longSide / shortSide) & ~1;
+        mSurface.getHolder().setFixedSize(width, lines);
+    }
+
     // Android/media/<app>/recordings (the app's own, made by the system), or null.
     @SuppressWarnings("deprecation")
     private java.io.File netRecordDir() {
@@ -85,6 +101,7 @@ public class GameActivity extends SDLActivity {
         }
         super.onCreate(savedInstanceState);
         if (mLayout == null) return;  // SDL couldn't start (it says why)
+        applyResolution();
         // The game draws edge to edge: no bar backgrounds or contrast scrims over it (with the
         // touch controls showing, Android otherwise paints the hidden bars' strips black).
         android.view.Window w = getWindow();

@@ -226,6 +226,13 @@ final class Prefs {
     void setSelected(int g) { sp.edit().putInt("game", g).apply(); }
 
     // Touch controls: 0 automatic (only without a controller), 1 always, 2 never.
+    // The resolution the game draws at: the height of its surface in lines, which the screen
+    // then scales up to its own size (0 = the screen's own). Fewer lines means less for a slow
+    // graphics chip to fill. It takes effect when a game starts (GameActivity).
+    static final int[] RESOLUTIONS = {0, 1080, 720, 540, 480};
+    int resolution() { int v = sp.getInt("resolution", 0); return v >= 0 && v < RESOLUTIONS.length ? v : 0; }
+    void setResolution(int i) { sp.edit().putInt("resolution", Math.max(0, Math.min(RESOLUTIONS.length - 1, i))).apply(); }
+
     int touchMode() { return sp.getInt("touch", 0); }
     void setTouchMode(int m) { sp.edit().putInt("touch", m).apply(); }
 
