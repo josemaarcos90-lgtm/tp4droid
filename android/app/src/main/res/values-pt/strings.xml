@@ -125,6 +125,8 @@
     <string name="setting_highfps_desc">Numa tela de 120 Hz, quadros extras entre os do jogo: a estrada e os carros se movem no ritmo da tela. Liga o movimento suave junto. Desligada, o jogo exige cerca de 40% menos processamento: menos calor e mais bateria.</string>
     <string name="setting_vsync">VSync</string>
     <string name="setting_vsync_desc">Espera a tela, para a imagem nunca rasgar. O jogo roda na mesma velocidade de qualquer jeito.</string>
+    <string name="setting_light">Modo leve</string>
+    <string name="setting_light_desc">Para aparelhos lentos. Desliga o que faz o jogo trabalhar mais a cada quadro: a visão de um só jogador em tela cheia, a tela larga e o movimento suave, e ele é desenhado como no cartucho. Ao desligar, volta às configurações de sempre.</string>
     <string name="setting_resolution">Resolução</string>
     <string name="setting_resolution_desc">O jogo desenha uma imagem menor e a tela a amplia. Um número menor pesa menos num aparelho fraco. Vale na próxima vez que um jogo começar.</string>
     <string name="resolution_auto">A da tela</string>

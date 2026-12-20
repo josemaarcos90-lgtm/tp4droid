@@ -537,6 +537,10 @@ public class LauncherActivity extends Activity {
         toggle(list, R.string.setting_integer, R.string.setting_integer_desc, "integer_scale");
         toggle(list, R.string.setting_tv, R.string.setting_tv_desc, "tv_colour");
         section(list, R.string.section_performance);
+        option(list, R.string.setting_light, R.string.setting_light_desc, new Choice() {
+            public String label() { return onOff(prefs.lightMode()); }
+            public void change(int s) { prefs.setLightMode(!prefs.lightMode()); }
+        });
         option(list, R.string.setting_smooth, R.string.setting_smooth_desc, new Choice() {
             public String label() { return onOff(prefs.on("smooth")); }
             public void change(int s) { prefs.setSmooth(!prefs.on("smooth")); }

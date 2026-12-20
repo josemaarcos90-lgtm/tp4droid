@@ -166,6 +166,26 @@ final class Prefs {
     int rumble() { return !on("rumble") ? 0 : on("rumble_strong") ? 2 : 1; }
     void setRumble(int v) { set("rumble", v > 0 ? 1 : 0); set("rumble_strong", v == 2 ? 1 : 0); }
 
+    // "Light mode", for slow devices: the options that make the game redraw every frame in its own
+    // way (the one-player full view, widescreen, smooth motion; src/game.c updateRedraw) are off,
+    // and it draws as the cartridge does. Turning it off brings back this device's defaults.
+    boolean lightMode() { return view() == 0 && !on("wide") && !on("smooth") && !on("high_fps"); }
+
+    void setLightMode(boolean v) {
+        if (v) {
+            setView(0);
+            set("wide", 0);
+            setSmooth(false);  // also turns the high frame rate off
+            set("blur_fill", 0);
+        } else {
+            setView(1);
+            set("wide", wideScreen() ? 1 : 0);
+            setSmooth(true);
+            set("high_fps", fastScreen() ? 1 : 0);
+            set("blur_fill", 1);
+        }
+    }
+
     // High frame rate turns smooth motion on with it (as --high-fps does).
     void setHighFps(boolean v) { set("high_fps", v ? 1 : 0); if (v) set("smooth", 1); }
     void setSmooth(boolean v) { set("smooth", v ? 1 : 0); if (!v) set("high_fps", 0); }
