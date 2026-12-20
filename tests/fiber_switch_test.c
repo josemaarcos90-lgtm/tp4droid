@@ -122,20 +122,20 @@ static void clobberer(void* arg) {
     "mov r4, %[v]\n"
     "add r5, %[v], #1\n"
     "add r6, %[v], #2\n"
-    "add r7, %[v], #3\n"
+    "add r10, %[v], #3\n"
     "add r8, %[v], #4\n"
     "vmov.f64 d8, %P[d]\n"
     "vmov.f64 d12, %P[d]\n"
     "vmov.f64 d15, %P[d]\n"
     :
     : [v] "r"(in), [d] "w"(dIn)
-    : "r4", "r5", "r6", "r7", "r8", "d8", "d12", "d15");
+    : "r4", "r5", "r6", "r10", "r8", "d8", "d12", "d15");
   tg_fiber_yield();
   __asm__ volatile(
     "mov %[o0], r4\n"
     "mov %[o1], r5\n"
     "mov %[o2], r6\n"
-    "mov %[o3], r7\n"
+    "mov %[o3], r10\n"
     "mov %[o4], r8\n"
     "vmov.f64 %P[dres], d12\n"
     : [o0] "=r"(out[0]), [o1] "=r"(out[1]), [o2] "=r"(out[2]), [o3] "=r"(out[3]), [o4] "=r"(out[4]), [dres] "=w"(dOut));
@@ -149,11 +149,11 @@ static void testRegisters(void) {
   uint32_t junk = 0x5A5A5A5Au;
   double dJunk = -1.0;
   __asm__ volatile(
-    "mov r4, %[v]\nmov r5, %[v]\nmov r6, %[v]\nmov r7, %[v]\nmov r8, %[v]\n"
+    "mov r4, %[v]\nmov r5, %[v]\nmov r6, %[v]\nmov r10, %[v]\nmov r8, %[v]\n"
     "vmov.f64 d8, %P[d]\nvmov.f64 d12, %P[d]\nvmov.f64 d15, %P[d]\n"
     :
     : [v] "r"(junk), [d] "w"(dJunk)
-    : "r4", "r5", "r6", "r7", "r8", "d8", "d12", "d15");
+    : "r4", "r5", "r6", "r10", "r8", "d8", "d12", "d15");
   CHECK(!tg_fiber_resume(f));
   CHECK(regsOk);
   tg_fiber_destroy(f);
