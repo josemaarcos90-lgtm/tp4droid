@@ -59,12 +59,16 @@ bool tg_fiber_resume(TgFiber* f) {
 
 void tg_fiber_yield(void) { SwitchToFiber(g_current->caller); }
 
-#elif (defined(__ANDROID__) || defined(__APPLE__)) && defined(__aarch64__)
+#elif ((defined(__ANDROID__) || defined(__APPLE__)) && defined(__aarch64__)) || \
+      (defined(__ANDROID__) && defined(__arm__))
 // Android's C library has no ucontext functions (and iOS forbids them, while macOS has
 // deprecated them): a small AArch64 context switch instead. Apple's assembler wants a
 // leading underscore on C names and has no .type/.size; x18 is left alone (Apple reserves it).
 // tg_ctx_switch saves the callee-saved registers (x19-x30, d8-d15) on the current stack,
 // stores that stack pointer in *save, then switches to the stack `to` and restores them.
+//
+// 32-bit ARM (armeabi-v7a, for Android TV boxes with a 32-bit system) has its own version of
+// the same switch below: it saves r4-r11, lr and d8-d15 (the AAPCS callee-saved registers).
 
 #ifdef __APPLE__
 #define TG_SYM(n) "_" #n
@@ -77,6 +81,39 @@ void tg_fiber_yield(void) { SwitchToFiber(g_current->caller); }
 #endif
 
 void tg_ctx_switch(void** save, void* to);
+#if defined(__arm__)
+// 32-bit ARM. The frame is 104 bytes, from the lowest address up: d8-d15 (64 bytes), one
+// padding word (keeps sp 8-byte aligned, as the AAPCS wants at every call), r4-r11 (32 bytes),
+// lr. The code is forced into ARM state with .arm (the NDK builds the rest in Thumb): the
+// linker adds the interworking for the calls in and out, and the final `pop {..., pc}` goes to
+// the saved lr, whose low bit is 0 for tg_ctx_start (ARM) and whatever the caller's `bl`/`blx`
+// stored for any other return (so Thumb callers come back in Thumb).
+__asm__(
+  ".text\n"
+  ".arm\n"
+  ".p2align 2\n"
+  TG_FUNC(tg_ctx_switch)
+  "  push {r4-r11, lr}\n"
+  "  sub sp, sp, #4\n"
+  "  vpush {d8-d15}\n"
+  "  str sp, [r0]\n"
+  "  mov sp, r1\n"
+  "  vpop {d8-d15}\n"
+  "  add sp, sp, #4\n"
+  "  pop {r4-r11, pc}\n"
+  TG_END(tg_ctx_switch)
+  // A new fiber's first switch 'returns' here with the fiber in r4.
+  ".p2align 2\n"
+  TG_FUNC(tg_ctx_start)
+  "  mov r0, r4\n"
+  "  bl " TG_SYM(tg_fiber_run) "\n"
+  "  bkpt #0\n"
+  TG_END(tg_ctx_start)
+#ifdef __thumb__
+  ".thumb\n"
+#endif
+  );
+#else
 __asm__(
   ".text\n"
   ".p2align 2\n"
@@ -115,6 +152,7 @@ __asm__(
   "  bl " TG_SYM(tg_fiber_run) "\n"
   "  brk #0\n"
   TG_END(tg_ctx_start));
+#endif
 void tg_ctx_start(void);
 
 struct TgFiber {
@@ -140,12 +178,21 @@ TgFiber* tg_fiber_create(TgFiberFn* fn, void* arg, size_t stack_size) {
   f->fn = fn;
   f->arg = arg;
   f->stack = malloc(stack_size);
-  // The initial frame, as tg_ctx_switch would have saved it: x19 = fiber, x30 = start.
   uintptr_t top = ((uintptr_t) f->stack + stack_size) & ~(uintptr_t) 15;
+#if defined(__arm__)
+  // The initial frame, as tg_ctx_switch would have saved it: r4 = fiber, lr = start.
+  // 26 words of 4 bytes: d8-d15 (0-15), padding (16), r4-r11 (17-24), lr (25).
+  void** frame = (void**) (top - 104);
+  for(int i = 0; i < 26; i++) frame[i] = NULL;
+  frame[17] = f;                    // r4
+  frame[25] = (void*) tg_ctx_start; // lr
+#else
+  // The initial frame, as tg_ctx_switch would have saved it: x19 = fiber, x30 = start.
   void** frame = (void**) (top - 176);
   for(int i = 0; i < 22; i++) frame[i] = NULL;
   frame[0] = f;                     // x19
   frame[11] = (void*) tg_ctx_start; // x30
+#endif
   f->sp = frame;
   return f;
 }

@@ -1,0 +1,61 @@
+name: Android ARM32
+
+# Builds TP4Droid for 32-bit ARM (armeabi-v7a) and checks what ends up in the APK.
+# Run it by hand (Actions > Android ARM32 > Run workflow) or push to the branch.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/**'
+      - 'android/**'
+      - 'third_party/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'tools/ci/**'
+      - 'tests/fiber_switch_test.c'
+      - '.github/workflows/android-arm32.yml'
+
+jobs:
+  fiber-arm32:
+    name: Context switch on 32-bit ARM (QEMU)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the cross compiler and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user-static
+      - name: Run tests/fiber_switch_test.c as 32-bit ARM
+        run: tools/ci/fiber_arm32.sh
+
+  apk-arm32:
+    name: APK (armeabi-v7a)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install the Android SDK parts the build needs
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.31.6"
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+      - name: Build the APK for armeabi-v7a only
+        working-directory: android
+        run: ./gradlew --no-daemon assembleRelease -Ptp4droid.abis=armeabi-v7a
+      - name: Check what is inside the APK
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          ls -l "$apk"
+          tools/ci/verify_apk_abi.sh "$apk" | tee apk-report.txt
+          cp "$apk" TP4Droid-ARM32.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TP4Droid-ARM32
+          path: |
+            TP4Droid-ARM32.apk
+            apk-report.txt
