@@ -137,8 +137,8 @@ static void clobberer(void* arg) {
     "mov %[o2], r6\n"
     "mov %[o3], r7\n"
     "mov %[o4], r8\n"
-    "vmov.f64 %P[do], d12\n"
-    : [o0] "=r"(out[0]), [o1] "=r"(out[1]), [o2] "=r"(out[2]), [o3] "=r"(out[3]), [o4] "=r"(out[4]), [do] "=w"(dOut));
+    "vmov.f64 %P[dres], d12\n"
+    : [o0] "=r"(out[0]), [o1] "=r"(out[1]), [o2] "=r"(out[2]), [o3] "=r"(out[3]), [o4] "=r"(out[4]), [dres] "=w"(dOut));
   regsOk = out[0] == in && out[1] == in + 1 && out[2] == in + 2 && out[3] == in + 3 && out[4] == in + 4 && dOut == 42.25;
 }
 
