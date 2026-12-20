@@ -160,6 +160,13 @@ if(NOT WIN32)
   target_link_libraries(tgcore PUBLIC m)
 endif()
 
+if(ANDROID AND ANDROID_ABI STREQUAL "armeabi-v7a")
+  # 32-bit ARM boxes (Cortex-A53 and the like) run the emulator with little to spare: more
+  # optimisation, and instruction scheduling for the A53. No -ffast-math: the games' frames must
+  # stay bit-exact. -mtune only schedules, it adds no instructions, so other ARMv7 CPUs run it too.
+  add_compile_options(-O3 -mtune=cortex-a53)
+endif()
+
 if(ANDROID)
   # Android (android/ Gradle project): SDLActivity loads libSDL3.so and libmain.so.
   include(FetchContent)

@@ -1340,7 +1340,7 @@ static void drawInset(const SDL_FRect* dst, int srcW) {
   SDL_RenderTexture(app.renderer, app.insetTexture, NULL, &r);
 }
 
-static void present(void) {
+static void presentImpl(void) {
   int outW, outH;
   SDL_GetCurrentRenderOutputSize(app.renderer, &outW, &outH);
   // Picture size in output pixels before scaling: 256x224 (or wider) with the chosen pixel
@@ -1908,7 +1908,7 @@ static void crashReportSave(void) {
   SDL_Log("Crash report saved in %s", dir);
 }
 
-static bool runFrame(int samples) {
+static bool runFrameImpl(int samples) {
   int firstPlayer = app.net ? net_local_player() : 1;
   uint32_t input[3] = {0, app.keys[1] | padButtons(app.pads[0], firstPlayer), app.keys[2] | padButtons(app.pads[1], 2)};
 #ifdef __ANDROID__
@@ -3209,6 +3209,44 @@ static void drawNetScreen(void) {
   SDL_SetRenderScale(app.renderer, 1, 1);
   SDL_RenderPresent(app.renderer);
   SDL_Delay(16);
+}
+
+// How long the game's frames and the pictures take, written to the log every two seconds
+// (adb logcat -s SDL/APP). "emu" is the game running one frame; "pic" is drawing and showing a
+// picture, which waits for the display's refresh when vsync is on. A phone or box that cannot
+// keep up shows emu averaging near or above 16.7 ms, or emu/s under 60.
+static struct { Uint64 emuNs, emuMax, picNs, picMax, since; int emu, pic; } perf;
+
+static void perfReport(Uint64 now) {
+  if(perf.since == 0) { perf.since = now; return; }
+  if(now - perf.since < 2000000000ull) return;
+  double secs = (double) (now - perf.since) / 1e9;
+  SDL_Log("perf: emu %.1f/s avg %.1f ms max %.1f ms | pic %.1f/s avg %.1f ms max %.1f ms",
+    perf.emu / secs, perf.emu ? perf.emuNs / 1e6 / perf.emu : 0.0, perf.emuMax / 1e6,
+    perf.pic / secs, perf.pic ? perf.picNs / 1e6 / perf.pic : 0.0, perf.picMax / 1e6);
+  perf.emuNs = perf.emuMax = perf.picNs = perf.picMax = 0;
+  perf.emu = perf.pic = 0;
+  perf.since = now;
+}
+
+static bool runFrame(int samples) {
+  Uint64 t0 = SDL_GetTicksNS();
+  bool ok = runFrameImpl(samples);
+  Uint64 d = SDL_GetTicksNS() - t0;
+  perf.emu++;
+  perf.emuNs += d;
+  if(d > perf.emuMax) perf.emuMax = d;
+  return ok;
+}
+
+static void present(void) {
+  Uint64 t0 = SDL_GetTicksNS();
+  presentImpl();
+  Uint64 t1 = SDL_GetTicksNS();
+  perf.pic++;
+  perf.picNs += t1 - t0;
+  if(t1 - t0 > perf.picMax) perf.picMax = t1 - t0;
+  perfReport(t1);
 }
 
 int main(int argc, char** argv) {
