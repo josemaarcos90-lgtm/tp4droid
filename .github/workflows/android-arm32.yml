@@ -38,6 +38,10 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Turned off at the owner's request: the wrapper jar in android/gradle/wrapper comes from
+          # this repository and its checksum is not in the action's list of known Gradle releases.
+          validate-wrappers: false
       - name: Install the Android SDK parts the build needs
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
